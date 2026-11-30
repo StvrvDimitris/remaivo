@@ -86,3 +86,17 @@ test('Flat tag breakdown counts multi-tag and untagged activity',()=>{
  assert.equal(result.tagBreakdown.reduce((sum,i)=>sum+i.share,0),175);
  assert.deepEqual(result.categoryBreakdown[0].subcategories.map(i=>[i.id,i.amount,i.share,i.general]),[['delivery',3000,75,false],['food',1000,25,true]]);
 });
+
+test('Category signals carry a subcategory tree, including subcategories that dropped to zero',()=>{
+ const sub=(id,name)=>({category_id:id,category_name:name,category_color:'#111111',parent_id:'car',parent_name:'Car',parent_color:'#222222'});
+ const row=(id,amount,date,extra)=>({id,type:'expense',amount_cents:amount,date,description:id,account_id:'a',destination_account_id:null,committed:0,recurring_plan_id:null,tag_ids:'[]',...extra});
+ const filters={from:'2026-11-01',to:'2026-11-30',comparison:'previousMonth',comparisonFrom:'2026-10-01',comparisonTo:'2026-10-31',mode:'spending',accountId:'',categoryId:'',transactionType:'',origin:'',description:''};
+ const result=buildStatistics({
+  rows:[row('gas',14805,'2026-11-10',sub('fuel','Fuel')),row('tires',43003,'2026-11-28',sub('consumables','Consumables'))],
+  comparisonRows:[row('gas-old',16806,'2026-10-10',sub('fuel','Fuel')),row('service',15000,'2026-10-20',sub('service','Service'))],
+  filters,currency:'EUR'});
+ const signal=result.insights.find(item=>item.kind==='allocation');
+ assert.ok(signal.text.startsWith('Car increased'));
+ assert.equal(signal.detail.amount,57808);assert.equal(signal.detail.comparisonAmount,31806);
+ assert.deepEqual(signal.detail.children.map(c=>[c.id,c.amount,c.comparisonAmount,c.change.amount]),[['consumables',43003,0,43003],['service',0,15000,-15000],['fuel',14805,16806,-2001]]);
+});
