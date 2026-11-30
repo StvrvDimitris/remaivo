@@ -179,16 +179,40 @@ function allocation(rows: StatisticsRow[], comparisonRows: StatisticsRow[], mode
     }
     current.set(key.id, existing);
   }
+  const previousChildren = new Map<string, Map<string, Subcategory>>();
   for (const row of comparisonRows) {
     if (!includedInMode(row.type, mode)) continue;
     const key = allocationKey(row, mode);
-    if (key) previous.set(key.id, (previous.get(key.id) ?? 0) + Math.abs(mode === "cashflow" ? round(row.amount_cents) : modeAmount(row, mode)));
+    if (!key) continue;
+    const amount = Math.abs(mode === "cashflow" ? round(row.amount_cents) : modeAmount(row, mode));
+    previous.set(key.id, (previous.get(key.id) ?? 0) + amount);
+    if (mode !== "cashflow" && row.category_id) {
+      const children = previousChildren.get(key.id) ?? new Map<string, Subcategory>();
+      const child = children.get(row.category_id) ?? { id: row.category_id, label: row.category_name || "Uncategorized", color: row.category_color || key.color, amount: 0, general: !row.parent_id };
+      child.amount += amount;
+      children.set(row.category_id, child);
+      previousChildren.set(key.id, children);
+    }
   }
+  // How each subcategory moved against the comparison period, including ones
+  // that only had activity in the comparison period. Biggest movers first.
+  const subcategoryTrend = (id: string, children: Map<string, Subcategory>) => {
+    const before = previousChildren.get(id) ?? new Map<string, Subcategory>();
+    const ids = new Set([...children.keys(), ...before.keys()]);
+    const rows = [...ids].map(childId => {
+      const now = children.get(childId), then = before.get(childId);
+      const amount = now?.amount ?? 0, comparisonAmount = then?.amount ?? 0;
+      return { id: childId, label: (now ?? then)!.label, color: (now ?? then)!.color, general: (now ?? then)!.general, amount, comparisonAmount, change: delta(amount, comparisonAmount) };
+    });
+    if (!rows.some(row => !row.general)) return [];
+    return rows.sort((left, right) => Math.abs(right.change.amount) - Math.abs(left.change.amount) || right.amount - left.amount);
+  };
   const total = [...current.values()].reduce((sum, item) => sum + item.amount, 0);
   return [...current.values()].sort((left, right) => right.amount - left.amount).map(({ children, ...item }) => ({
     ...item,
     // Listed only when some of the spending sits in a subcategory.
     subcategories: [...children.values()].some(child => !child.general) ? [...children.values()].sort((left, right) => right.amount - left.amount).map(child => ({ ...child, share: item.amount > 0 ? child.amount / item.amount * 100 : 0 })) : [],
+    subcategoryTrend: subcategoryTrend(item.id, children),
     share: total > 0 ? item.amount / total * 100 : 0,
     comparisonAmount: previous.get(item.id) ?? 0,
     change: delta(item.amount, previous.get(item.id) ?? 0),
@@ -335,12 +359,16 @@ function insights(input: {
   comparisonSummary: ReturnType<typeof totals>;
   currency: string;
 }) {
-  const candidates: { score: number; kind: string; text: string }[] = [];
+  const candidates: { score: number; kind: string; text: string; detail?: InsightDetail }[] = [];
   const money = (cents: number) => new Intl.NumberFormat("en-IE", { style: "currency", currency: input.currency, maximumFractionDigits: 0 }).format(Math.abs(cents) / 100);
   for (const category of input.allocation) {
     const absoluteChange = Math.abs(category.change.amount);
     const percentage = Math.abs(category.change.percent ?? 0);
-    if (absoluteChange >= 2000 && percentage >= 20) candidates.push({ score: absoluteChange * (1 + percentage / 100), kind: "allocation", text: `${category.label} ${category.change.amount > 0 ? "increased" : "decreased"} by ${money(category.change.amount)} (${percentage.toFixed(0)}%) versus the comparison period.` });
+    if (absoluteChange >= 2000 && percentage >= 20) candidates.push({
+      score: absoluteChange * (1 + percentage / 100), kind: "allocation",
+      text: `${category.label} ${category.change.amount > 0 ? "increased" : "decreased"} by ${money(category.change.amount)} (${percentage.toFixed(0)}%) versus the comparison period.`,
+      detail: { color: category.color, amount: category.amount, comparisonAmount: category.comparisonAmount, change: category.change, children: category.subcategoryTrend.map(({ id, label, color, general, amount, comparisonAmount, change }) => ({ id, label, color, general, amount, comparisonAmount, change })) },
+    });
   }
   const weekend = input.weekday.filter((item) => item.day === 0 || item.day === 6).reduce((sum, item) => sum + item.totalAmount, 0);
   const weekdayTotal = input.weekday.reduce((sum, item) => sum + item.totalAmount, 0);
@@ -354,8 +382,18 @@ function insights(input: {
     const movement = current - previous;
     if (Math.abs(movement) >= 5) candidates.push({score:Math.abs(movement)*1000,kind:'saving',text:`${label} contribution rate ${movement>0?'increased':'decreased'} by ${Math.abs(movement).toFixed(1)} percentage points.`});
   }
-  return candidates.sort((left, right) => right.score - left.score).slice(0, 5);
+  return candidates.sort((left, right) => right.score - left.score).slice(0, 8);
 }
+
+type AmountChange = { amount: number; percent: number | null };
+export type InsightDetail = {
+  color: string;
+  amount: number;
+  comparisonAmount: number;
+  change: AmountChange;
+  // Subcategory movement under a main category; "general" is spending on the main category itself.
+  children: { id: string; label: string; color: string; general: boolean; amount: number; comparisonAmount: number; change: AmountChange }[];
+};
 
 export function buildStatistics(input: {
   rows: StatisticsRow[];

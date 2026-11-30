@@ -22,6 +22,11 @@
 - Filter Activity and Insights by a tag or by *No tags*, and see spending by tag in Insights.
 - Tags archive and restore from the Archive manager, and backups include them.
 
+**Insights signals**
+- **Strongest signals** spans the full width, shows up to eight signals and is easier to read on phones.
+- A category signal shows both periods' totals and a tree of how each subcategory moved, including subcategories with nothing this period. Click one to filter Insights to it.
+- **Concentration** also shows the single top category and top description.
+
 ## 1.3.0 (2026-11-04)
 
 **Backups you can restore**
