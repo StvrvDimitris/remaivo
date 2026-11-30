@@ -182,7 +182,7 @@ function InsightItem({ index, text, detail, currency, locale, onCategory }: { in
             <span className="insight-tree-label"><i style={{ background: child.color }} />{child.general ? tr("not in a subcategory") : child.label}</span>
             <span className="insight-tree-bars" aria-hidden="true"><i className="now" style={{ width: `${child.amount / largest * 100}%`, background: child.color }} /><i className="before" style={{ width: `${child.comparisonAmount / largest * 100}%` }} /></span>
             <span className="insight-tree-amounts">{money(child.comparisonAmount, currency, 0, locale)} → {money(child.amount, currency, 0, locale)}</span>
-            <em className={direction}>{child.comparisonAmount === 0 ? tr("New") : child.amount === 0 ? tr("None now") : `${signed(child.change.amount)}${child.change.percent === null ? "" : ` · ${child.change.percent > 0 ? "+" : ""}${child.change.percent.toFixed(0)}%`}`}</em>
+            <em className={direction}>{child.comparisonAmount === 0 ? tr("New") : child.amount === 0 ? tr("None now") : `${signed(child.change.amount)}${child.change.percent === null ? "" : ` · ${child.change.percent > 0 ? "+" : child.change.percent < 0 ? "−" : ""}${Math.abs(child.change.percent).toFixed(0)}%`}`}</em>
           </button>
         </li>;
       })}</ul>}

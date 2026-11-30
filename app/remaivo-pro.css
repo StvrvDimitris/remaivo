@@ -621,7 +621,11 @@ html[data-theme=midnight] .v3-app .v3-calendar-day.is-over, html[data-theme=midn
 .v3-app .statistics-page .insight-panel li p { font-size:14px; color:var(--theme-text); line-height:1.5; }
 /* Signals span the full width; on wide screens they sit in two columns. */
 .v3-app .statistics-page .insight-panel > ol { padding:16px 20px 20px; gap:14px 28px; }
-@media(min-width:1121px) { .v3-app .statistics-page .insight-panel > ol { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; } }
+@media(min-width:1121px) {
+ /* Two stacked columns, so a short signal never leaves a hole beside a tall one. */
+ .v3-app .statistics-page .insight-panel > ol { display:block; column-count:2; column-gap:28px; }
+ .v3-app .statistics-page .insight-panel > ol > li { break-inside:avoid; margin-bottom:14px; }
+}
 .v3-app .statistics-page .insight-panel > ol > li { grid-template-columns:28px minmax(0,1fr); gap:12px; padding:12px 14px; border:1px solid var(--theme-line); border-radius:12px; background:var(--paper); }
 .v3-app .statistics-page .insight-panel > ol > li > span { width:26px; height:26px; margin-top:1px; }
 .v3-app .statistics-page .insight-body { min-width:0; display:grid; gap:6px; }
@@ -630,12 +634,13 @@ html[data-theme=midnight] .v3-app .v3-calendar-day.is-over, html[data-theme=midn
 .v3-app .statistics-page .insight-figures b { font-weight:600; color:var(--theme-text); font-variant-numeric:tabular-nums; }
 .v3-app .statistics-page .insight-figures i { font-style:normal; }
 /* Subcategory tree under a category signal. */
-.v3-app .statistics-page .insight-tree { list-style:none; margin:4px 0 0 4px; padding:0 0 0 14px; border-left:1px solid var(--theme-border); display:grid; gap:2px; }
-.v3-app .statistics-page .insight-tree > li { display:block; position:relative; }
+.v3-app .statistics-page .insight-tree { list-style:none; margin:4px 0 0 4px; padding:0 0 0 14px; border-left:1px solid var(--theme-border); display:grid; row-gap:2px; grid-template-columns:fit-content(15em) minmax(48px,1fr) max-content max-content; }
+/* Rows share the tree's columns, so bars, amounts and changes line up. */
+.v3-app .statistics-page .insight-tree > li { position:relative; grid-column:1 / -1; display:grid; grid-template-columns:subgrid; }
 .v3-app .statistics-page .insight-tree > li::before { content:""; position:absolute; left:-14px; top:50%; width:10px; border-top:1px solid var(--theme-border); }
-.v3-app .statistics-page .insight-tree button { width:100%; display:grid; grid-template-columns:minmax(90px,1.2fr) minmax(60px,1fr) auto auto; align-items:center; gap:10px; padding:6px 8px; border:0; border-radius:8px; background:transparent; color:var(--theme-text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
+.v3-app .statistics-page .insight-tree button { grid-column:1 / -1; display:grid; grid-template-columns:subgrid; align-items:center; column-gap:14px; padding:6px 8px; border:0; border-radius:8px; background:transparent; color:var(--theme-text); font:inherit; font-size:13px; text-align:left; cursor:pointer; }
 .v3-app .statistics-page .insight-tree button:hover { background:var(--theme-hover); }
-.v3-app .statistics-page .insight-tree-label { display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.v3-app .statistics-page .insight-tree-label { display:flex; align-items:center; gap:8px; min-width:0; line-height:1.3; }
 .v3-app .statistics-page .insight-tree-label i { flex:none; width:8px; height:8px; border-radius:50%; }
 .v3-app .statistics-page .insight-tree-bars { display:grid; gap:2px; }
 .v3-app .statistics-page .insight-tree-bars i { display:block; height:4px; min-width:0; border-radius:2px; }
@@ -676,9 +681,10 @@ html[data-theme=midnight] .v3-app .v3-calendar-day.is-over, html[data-theme=midn
  .v3-app .statistics-page .insight-panel > ol > li { padding:14px 12px; grid-template-columns:28px minmax(0,1fr); }
  .v3-app .statistics-page .insight-panel li p { font-size:15.5px; line-height:1.45; }
  .v3-app .statistics-page .insight-figures { font-size:13.5px; }
- .v3-app .statistics-page .insight-tree { margin-left:0; padding-left:12px; }
+ .v3-app .statistics-page .insight-tree { margin-left:0; padding-left:12px; grid-template-columns:minmax(0,1fr); }
+ .v3-app .statistics-page .insight-tree > li { display:block; grid-column:auto; }
  .v3-app .statistics-page .insight-tree > li::before { left:-12px; width:8px; top:19px; }
- .v3-app .statistics-page .insight-tree button { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"label change" "bars bars" "amounts amounts"; gap:4px 10px; padding:8px 6px; font-size:14.5px; }
+ .v3-app .statistics-page .insight-tree button { width:100%; grid-column:auto; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"label change" "bars bars" "amounts amounts"; gap:4px 10px; padding:8px 6px; font-size:14.5px; }
  .v3-app .statistics-page .insight-tree-label { grid-area:label; }
  .v3-app .statistics-page .insight-tree-bars { grid-area:bars; }
  .v3-app .statistics-page .insight-tree-amounts { grid-area:amounts; font-size:13px; }
