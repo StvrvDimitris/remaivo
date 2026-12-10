@@ -3,7 +3,10 @@ import { noticePage } from "./auth.ts";
 type Limiters = Pick<Env, "LOGIN_RATE_LIMIT" | "FINANCE_RATE_LIMIT" | "PAGE_RATE_LIMIT" | "REMAIVO_PLATFORM">;
 export function rateLimitGroup(pathname: string) {
   // Choosing a profile needs a signed-in session, so it counts as a page view.
-  if (pathname === "/" || pathname === "/auth/profiles") return "page";
+  if (pathname === "/" || pathname === "/auth/profiles" || pathname === "/auth/connections") return "page";
+  // Connecting an assistant signs in; using it reads and writes finances.
+  if (pathname.startsWith("/oauth/")) return "login";
+  if (pathname === "/mcp") return "finance";
   if (pathname.startsWith("/auth/") && pathname !== "/auth/signout") return "login";
   if (pathname === "/api/finance" || pathname.startsWith("/api/finance/")) return "finance";
   return null;
