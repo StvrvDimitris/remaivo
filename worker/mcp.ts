@@ -16,11 +16,16 @@ const SERVER = { name: "remaivo", title: "Remaivo", version: "1.0.0" };
 // get_overview's optional sections, and how far ahead its due payments reach.
 const SECTIONS = ["activity", "plans", "goals", "investments", "spendingPlan"] as const;
 const UPCOMING_DAYS = 14;
+// suggest_details: purchases per call, past matches read per merchant, and the duplicate window.
+const MAX_SUGGESTIONS = 15;
+const HISTORY_YEARS = 2;
+const DUPLICATE_DAYS = 3;
 
 const INSTRUCTIONS = `Remaivo is a personal finance app: accounts, recorded activity (transactions), recurring and pay-later plans, goals, and a period spending plan with buckets.
 - Call get_overview first: it holds today's date in the profile's timezone, the currency, and the IDs of accounts, categories and tags that other tools need. It is compact; ask for more with its include option, or use the filtered tools, only when the question needs it.
 - Amounts you read are in cents (fields ending in _cents). Amounts you send are in currency units: 12.5 means 12.50.
 - Dates are YYYY-MM-DD. Recorded activity must be dated today or earlier; future payments are plans (run_action addRecurring).
+- To record purchases from a screenshot, receipt or message, call suggest_details first: it proposes category, tags and account from past activity and flags possible duplicates. Show the proposals before recording.
 - Changes are real and immediate. Confirm with the person before deleting or archiving anything, and before changes they did not clearly ask for.`;
 
 const str = (description: string, extra: Record<string, unknown> = {}) => ({ type: "string", description, ...extra });
@@ -138,6 +143,14 @@ const TOOLS: Tool[] = [
     run: (args, ctx) => ctx.read("archive", args),
   },
   {
+    name: "suggest_details", title: "Suggest details", write: false,
+    description: "Before recording purchases from a receipt, a bank or Google Pay screenshot, or a message, send each merchant as written (with amount and date when known). For each one it finds past activity with a similar description and returns the type, category, tags and account used most often, the description used last time, and any already-recorded transaction with the same amount within 3 days (a possible duplicate). Show the person the proposals, then record them with add_transaction.",
+    inputSchema: object({
+      items: { type: "array", maxItems: MAX_SUGGESTIONS, description: `Up to ${MAX_SUGGESTIONS} purchases.`, items: object({ merchant: str("Merchant or description as shown, e.g. 'LIDL HELLAS ATHINA'."), amount: num("Amount in currency units, if known."), date: date("Day of the purchase, YYYY-MM-DD, if known.") }, ["merchant"]) },
+    }, ["items"]),
+    run: (args, ctx) => suggestDetails(args, ctx),
+  },
+  {
     name: "add_transaction", title: "Record activity", write: true,
     description: "Record something that already happened: a purchase, income, or a transfer between accounts. Account balances update automatically. For future or repeating payments use run_action addRecurring.",
     inputSchema: object(transactionFields, ["type", "amount", "description", "date", "accountId"]),
@@ -221,6 +234,76 @@ function overview(snapshot: Snapshot, include: string[]) {
     result.spendingPlan = { note: "Amounts here are in cents.", ...without(plan, ["slices", "dates"]), recentChanges: snapshot.v3?.events ?? [] };
   }
   return result;
+}
+
+// Words on card statements that say nothing about the merchant.
+const NOISE = new Set(["the", "and", "ltd", "llc", "inc", "sa", "ike", "oe", "ee", "epe", "co", "com", "www", "gr", "eu", "eur", "hellas", "greece", "athina", "athens", "thessaloniki", "store", "stores", "shop", "market", "pos", "card", "payment", "purchase", "online", "google", "pay", "gpay", "apple", "visa", "mastercard", "debit", "contactless"]);
+
+export function merchantWords(merchant: string) {
+  const words = merchant.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  const useful = words.filter(word => word && !/^\d+$/.test(word) && !NOISE.has(word));
+  // Prefer real words; short names like "BP" count only when nothing longer is left.
+  const long = useful.filter(word => word.length >= 3);
+  return [...new Set(long.length ? long : useful.filter(word => word.length >= 2))].slice(0, 3);
+}
+
+type Tally = Map<string, { count: number; last: string }>;
+function count(tally: Tally, key: unknown, day: string) {
+  if (!key) return;
+  const entry = tally.get(String(key)) ?? { count: 0, last: "" };
+  tally.set(String(key), { count: entry.count + 1, last: day > entry.last ? day : entry.last });
+}
+const ranked = (tally: Tally) => [...tally.entries()].sort((a, b) => b[1].count - a[1].count || b[1].last.localeCompare(a[1].last)).map(([id, { count, last }]) => ({ id, count, lastUsed: last }));
+const tagList = (value: unknown) => { try { const parsed = JSON.parse(String(value ?? "[]")); return Array.isArray(parsed) ? parsed.map(String) : []; } catch { return []; } };
+
+async function suggestDetails(args: Args, ctx: Context) {
+  const items = (Array.isArray(args.items) ? args.items : []).slice(0, MAX_SUGGESTIONS) as Args[];
+  if (!items.length) throw new ToolError("Send at least one item with a merchant.");
+  // Recorded activity is never dated after today, so a day past UTC today covers every timezone.
+  const until = addDays(new Date().toISOString().slice(0, 10), 1);
+  const since = addDays(until, -366 * HISTORY_YEARS);
+  return Promise.all(items.map(async item => {
+    const merchant = String(item.merchant ?? "").slice(0, 120);
+    let matchedOn: string | null = null;
+    let matches: Row[] = [];
+    for (const word of merchantWords(merchant)) {
+      matches = rowsOf((await ctx.read("transactions", { from: since, to: until, search: word }) as Row).items);
+      if (matches.length) { matchedOn = word; break; }
+    }
+    const types: Tally = new Map(), categories: Tally = new Map(), tags: Tally = new Map(), accounts: Tally = new Map();
+    for (const row of matches) {
+      const day = String(row.date);
+      count(types, row.type, day); count(categories, row.category_id, day); count(accounts, row.account_id, day);
+      for (const tag of tagList(row.tag_ids)) count(tags, tag, day);
+    }
+    const tagRanks = ranked(tags);
+    const suggestion = matches.length ? {
+      type: ranked(types)[0]?.id,
+      categoryId: ranked(categories)[0]?.id ?? null,
+      tagIds: tagRanks.filter(tag => tag.count * 2 >= matches.length).map(tag => tag.id),
+      accountId: ranked(accounts)[0]?.id ?? null,
+      description: String(matches[0].description ?? ""),
+    } : null;
+
+    const amount = Math.round(Number(item.amount) * 100);
+    const day = typeof item.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : null;
+    let possibleDuplicates: Row[] = [];
+    if (amount > 0 && day) {
+      const nearby: Row[] = [];
+      for (let page = 1; page <= 4; page++) {
+        const result = await ctx.read("transactions", { from: addDays(day, -DUPLICATE_DAYS), to: addDays(day, DUPLICATE_DAYS), page }) as Row;
+        nearby.push(...rowsOf(result.items));
+        if (page >= Number(result.totalPages ?? 1)) break;
+      }
+      possibleDuplicates = nearby.filter(row => Number(row.amount_cents) === amount).map(row => only(row, ["id", "date", "description", "type", "amount_cents", "account_id", "category_id"]));
+    }
+    return {
+      merchant, matchedOn, pastMatches: matches.length, suggestion,
+      alternatives: matches.length ? { categories: ranked(categories).slice(0, 3), tags: tagRanks.slice(0, 5), accounts: ranked(accounts).slice(0, 3) } : undefined,
+      possibleDuplicates,
+      note: matches.length ? undefined : "No past activity looks like this; choose the category from get_overview or ask the person.",
+    };
+  }));
 }
 
 function describe(tool: Tool) {
