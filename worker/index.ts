@@ -6,6 +6,8 @@ import manifest from "../public/manifest.webmanifest?raw";
 import { themeCanvas } from "../app/ui-themes.ts";
 import { ensureMigrated } from "./migrate";
 import { enforceRateLimit } from "./rate-limit";
+import { handleOAuth, preflight, resourceMetadataUrl, verifyBearer, withCors } from "./oauth";
+import { handleMcp } from "./mcp";
 
 interface WorkerEnv extends Env {
   IMAGES: {
@@ -49,6 +51,18 @@ const worker = {
     } catch {
       console.error(JSON.stringify({ event: "migration_failed" }));
       return noticePage(request, "Remaivo is updating", "Its database is being brought up to date. Please try again in a moment.", 503, { "Retry-After": "10" });
+    }
+    // AI assistants: OAuth sign-in, then the MCP endpoint with a bearer token.
+    const oauthResponse = await handleOAuth(request, env);
+    if (oauthResponse) return oauthResponse;
+    if (url.pathname === "/mcp") {
+      if (request.method === "OPTIONS") return preflight();
+      const connection = await verifyBearer(request, env);
+      if (!connection) {
+        const invalid = request.headers.has("authorization") ? ', error="invalid_token"' : "";
+        return withCors(Response.json({ error: "Connect this assistant to Remaivo first." }, { status: 401, headers: { "WWW-Authenticate": `Bearer resource_metadata="${resourceMetadataUrl(request, env)}"${invalid}`, "Cache-Control": "no-store" } }));
+      }
+      return withCors(await handleMcp(request, connection, (internal) => handler.fetch(internal, env, ctx)));
     }
     const authResponse = await handleAuth(request, env);
     if (authResponse) return authResponse;

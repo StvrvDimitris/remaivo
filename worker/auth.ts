@@ -15,7 +15,7 @@
 // sign-in first asks who is using Remaivo; the session then carries that
 // profile until someone switches or signs out.
 
-type AuthEnv = Pick<Env, "DB" | "REMAIVO_PLATFORM" | "APP_ORIGIN" | "REMAIVO_PASSWORD" | "REMAIVO_NAME">;
+export type AuthEnv = Pick<Env, "DB" | "REMAIVO_PLATFORM" | "APP_ORIGIN" | "REMAIVO_PASSWORD" | "REMAIVO_NAME">;
 type Identity = { user_id: string; email: string; display_name: string };
 type StoredPassword = { hash: string; salt: string; iterations: number };
 
@@ -23,7 +23,7 @@ type StoredPassword = { hash: string; salt: string; iterations: number };
 // every profile's starts with "password:".
 const OWNER_SUB = "password:owner";
 const OWNER_EMAIL = "owner@remaivo.local";
-const PROFILE_SUB = "password:%";
+export const PROFILE_SUB = "password:%";
 const MAX_PROFILES = 5;
 const SESSION = "rmv-session";
 const MIN_LENGTH = 8;
@@ -40,7 +40,7 @@ const encoder = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-async function sha256(value: string) {
+export async function sha256(value: string) {
   return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
 }
 export function randomToken() {
@@ -51,7 +51,7 @@ async function derive(password: string, salt: string, iterations: number) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   return hex(new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(salt), iterations }, key, 256)));
 }
-function sameText(a: string, b: string) {
+export function sameText(a: string, b: string) {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -102,7 +102,7 @@ const storedPassword = (env: AuthEnv) =>
 
 // What the current password is, as a key for session hashes. Null means no
 // password exists yet.
-async function credentialKey(env: AuthEnv): Promise<string | null> {
+export async function credentialKey(env: AuthEnv): Promise<string | null> {
   if (env.REMAIVO_PASSWORD) return "env:" + await sha256("remaivo-password:" + env.REMAIVO_PASSWORD);
   const stored = await storedPassword(env);
   return stored ? "db:" + stored.hash : null;
@@ -147,7 +147,7 @@ const pageHeaders = {
   "Referrer-Policy": "same-origin",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
 };
-const escape = (value: string) => value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+export const escape = (value: string) => value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 import { themeCanvas } from "../app/ui-themes.ts";
 import { localize } from "./auth-text.ts";
 
@@ -173,9 +173,10 @@ const icons: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   back: "M19 12H5m6-6-6 6 6 6",
   signout: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
+  plug: "M9 3v4m6-4v4M7 7h10v3a5 5 0 0 1-10 0V7Zm5 8v6",
 };
 const icon = (name: string) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${icons[name]}"/></svg>`;
-function page(title: string, body: string, status = 200) {
+export function page(title: string, body: string, status = 200) {
   const html = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${BAR_COLORS}<title>${title} · Remaivo</title>
 <style>:root{--bg:#f6f7f9;--card:#fff;--text:#20242e;--muted:#697180;--border:#e5e7ec;--soft:#f5f6f8;--accent:#365bd6;--on:#fff;--err:#b42318;color-scheme:light}
 html[data-theme=ocean]{--bg:#f2f7f7;--text:#17323b;--muted:#607d85;--border:#dce8e9;--soft:#edf5f5;--accent:#087c82}html[data-theme=sand]{--bg:#f4efe6;--card:#fffcf7;--text:#2f241c;--muted:#7d6c5e;--border:#e6dccd;--soft:#f7f1e8;--accent:#b4492a}html[data-theme=midnight]{${DARK}}html[data-theme=obsidian]{${DARK};--bg:#050608;--card:#111317;--text:#f1f1f4;--muted:#9a9ca6;--border:#2a2c33;--soft:#1a1c21;--accent:#f2b54a;--on:#2a1a00}@media (prefers-color-scheme:dark){html:not([data-theme]){${DARK}}}
@@ -210,7 +211,7 @@ function form(returnTo: string, setup: boolean, message = "") {
 <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}"${setup ? "" : " autofocus"} required>${confirm}
 <button>${setup ? "Set password" : "Sign in"}</button></form>`;
 }
-function redirect(target: string, cookies: string[] = []) {
+export function redirect(target: string, cookies: string[] = []) {
   const headers = new Headers({ Location: target, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
   cookies.forEach(c => headers.append("Set-Cookie", c));
   return new Response(null, { status: 303, headers });
@@ -234,8 +235,8 @@ async function startSession(request: Request, env: AuthEnv, key: string, returnT
 
 export const profilesPath = (returnTo: string) => returnTo === "/" ? "/auth/profiles" : `/auth/profiles?return_to=${encodeURIComponent(returnTo)}`;
 
-type Profile = { user_id: string; display_name: string; avatar_color: string; avatar_icon: string };
-const profileList = (env: AuthEnv) =>
+export type Profile = { user_id: string; display_name: string; avatar_color: string; avatar_icon: string };
+export const profileList = (env: AuthEnv) =>
   env.DB.prepare("SELECT user_id, display_name, avatar_color, avatar_icon FROM auth_identities WHERE google_sub LIKE ? ORDER BY google_sub <> ?, created_at, rowid").bind(PROFILE_SUB, OWNER_SUB).all<Profile>().then(r => r.results);
 
 // A profile card shows a colour and an icon, chosen from these. An empty icon
@@ -249,7 +250,7 @@ export function avatar(profile: Pick<Profile, "display_name" | "avatar_color" | 
 }
 
 // The session behind a request, whether or not it has chosen a profile yet.
-async function currentSession(request: Request, env: AuthEnv) {
+export async function currentSession(request: Request, env: AuthEnv) {
   const token = sessionToken(request), key = token ? await credentialKey(env) : null;
   if (!token || !key) return null;
   const tokenHash = await sessionHash(token, key);
@@ -257,7 +258,7 @@ async function currentSession(request: Request, env: AuthEnv) {
   return row ? { tokenHash, userId: row.user_id, chosen: !!row.profile_chosen } : null;
 }
 
-const badge = (p: Profile, index: number, large = false) => {
+export const badge = (p: Profile, index: number, large = false) => {
   const { color, icon } = avatar(p, index);
   return `<span class="avatar${large ? " large" : ""}" style="background:${color}" aria-hidden="true">${escape(icon)}</span>`;
 };
@@ -295,7 +296,7 @@ ${cardFields(null, profiles.length)}<button>Create profile</button></form><p cla
     : `<li class="tile"><a class="pick" href="${withReturn("add=1")}"><span class="avatar large add" aria-hidden="true">${icon("plus")}</span><span class="name">Add profile</span></a></li>`;
   const back = current ? `<a href="${escape(returnTo)}" aria-label="Back to Remaivo" title="Back to Remaivo">${icon("back")}</a>` : "";
   return page("Profiles", `<!--wide--><h1>Who's using Remaivo?</h1>${error}<ul class="tiles">${tiles}${add}</ul>
-<nav class="bar">${back}<a href="/auth/signout" aria-label="Sign out" title="Sign out">${icon("signout")}</a></nav>`, status);
+<nav class="bar">${back}${current ? `<a href="/auth/connections" aria-label="Connected apps" title="Connected apps">${icon("plug")}</a>` : ""}<a href="/auth/signout" aria-label="Sign out" title="Sign out">${icon("signout")}</a></nav>`, status);
 }
 
 // The name, colour and icon from a card form, or the reason they don't fit.
@@ -351,7 +352,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
 }
 
 // Applies the browser's saved theme and language to a page built by page().
-async function themed(request: Request, response: Response) {
+export async function themed(request: Request, response: Response) {
   const theme = themeFrom(request), language = languageFrom(request);
   if ((!theme && language === "en") || !response.headers.get("content-type")?.startsWith("text/html")) return response;
   let html = await response.text();

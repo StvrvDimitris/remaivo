@@ -58,6 +58,15 @@ Not sure? Pick **Cloudflare**: it's free, always on, and needs no computer of yo
 
 On your first visit you choose your password. Because a new server's address may already be public, that first visit also asks for a one-time setup code that only your server's logs show, so nobody else can claim it before you.
 
+## Use it from Claude, ChatGPT and other AI assistants
+
+Remaivo is an MCP server, so an AI assistant can read and update your finances for you: "what did I spend on eating out this month?", "add €4.20 coffee from my bank account", "move my gym payment to the 5th".
+
+1. In the assistant, add a custom connector (in Claude: Settings → Connectors → Add custom connector; in ChatGPT: Settings → Apps & Connectors, with developer mode on) with your Remaivo address followed by `/mcp`, for example `https://remaivo.you.workers.dev/mcp`.
+2. The assistant opens Remaivo. Sign in with your password, pick your profile, and choose **Read only** or **Read and make changes**.
+
+The assistant works as that profile only, through the same checks as the app. It can't restore backups. See and disconnect your assistants from the plug icon on the profiles page (`/auth/connections`). Changing your password disconnects all of them. The assistant's servers must be able to reach your Remaivo, so a home server needs a public address (for example a Cloudflare Tunnel).
+
 ## For developers
 
 Both deployment options run the same code: the app is a Cloudflare Worker (vinext, React, D1), and the Docker image runs it on workerd, Cloudflare's open-source runtime, with a local SQLite database.
