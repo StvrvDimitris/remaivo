@@ -217,7 +217,26 @@ test('The MCP endpoint lists tools and calls the finance API as the connected pr
   const callApp = async request => {
     calls.push({ method: request.method, url: new URL(request.url), user: request.headers.get('x-remaivo-user-id'), body: request.method === 'POST' ? await request.json() : null });
     if (request.method === 'POST' && calls.at(-1).body.payload.amount === 0) return Response.json({ error: 'Description and amount are required.' }, { status: 400 });
+    if (request.method === 'GET' && !new URL(request.url).searchParams.get('view')) return Response.json(snapshot);
     return Response.json({ today: '2026-12-10', accounts: [] });
+  };
+  const snapshot = {
+    needsSetup: false, today: '2026-12-10', user: { userId: 'owner' },
+    profile: { user_id: 'owner', currency: 'EUR', timezone: 'Europe/Athens', created_at: 'x' },
+    accounts: [{ id: 'a1', user_id: 'owner', name: 'Bank', balance_cents: 1000, archived: 0 }, { id: 'a2', name: 'Old', archived: 1 }],
+    categories: [{ id: 'c1', name: 'Food', archived: 0 }], tags: [{ id: 't1', name: 'Trip', archived: 0 }],
+    transactions: [{ id: 'x1', amount_cents: 420 }], recurring: [{ id: 'r1' }], installmentPlans: [], installmentPayments: [],
+    goals: [{ id: 'g1' }], goalEntries: [], investmentSnapshots: [{ id: 'i1' }],
+    month: { start: '2026-12-01', spending: 420 },
+    v3: {
+      result: { start: '2026-12-01', end: '2027-01-01', available: 5000, buckets: [{ id: 'b1', name: 'Bills', target_cents: 3000, spent: 0, covers: ['c1'] }], allocationByTx: { x1: 'everyday' }, slices: [1, 2, 3] },
+      occurrences: [
+        { id: 'o1', title: 'Rent', due_date: '2026-12-15', amount_cents: 50000, status: 'upcoming', settlement_token: 'secret' },
+        { id: 'o2', title: 'Insurance', due_date: '2027-02-01', amount_cents: 9000, status: 'upcoming' },
+        { id: 'o3', title: 'Gym', due_date: '2026-12-02', amount_cents: 3000, status: 'paid' },
+      ],
+      events: [{ id: 'e1' }], trendTransactions: [{ id: 'x1' }],
+    },
   };
   const rpc = async (message, conn = connection) => {
     const response = await handleMcp(new Request(origin + '/mcp', { method: 'POST', body: JSON.stringify(message), headers: { 'content-type': 'application/json' } }), conn, callApp);
@@ -237,9 +256,28 @@ test('The MCP endpoint lists tools and calls the finance API as the connected pr
   assert.ok(!tools.find(t => t.name === 'run_action').inputSchema.properties.action.enum.includes('restoreBackup'));
 
   const overview = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_overview', arguments: {} } });
-  assert.deepEqual(JSON.parse(overview.result.content[0].text), { today: '2026-12-10', accounts: [] });
+  const compact = JSON.parse(overview.result.content[0].text);
   assert.equal(calls.at(-1).user, 'owner');
   assert.equal(calls.at(-1).url.pathname + calls.at(-1).url.search, '/api/finance');
+  assert.deepEqual(compact.profile, { currency: 'EUR', timezone: 'Europe/Athens' });
+  assert.deepEqual(compact.accounts, [{ id: 'a1', name: 'Bank', balance_cents: 1000, archived: 0 }], 'archived accounts and owner ids are left out');
+  assert.deepEqual(compact.upcomingPayments.map(o => o.id), ['o1'], 'only unpaid payments due in the next two weeks');
+  assert.equal(compact.upcomingPayments[0].settlement_token, undefined);
+  assert.deepEqual(compact.spendingPlan.buckets, [{ id: 'b1', name: 'Bills', target_cents: 3000, spent: 0 }]);
+  for (const key of ['activity', 'recurring', 'goals', 'investmentSnapshots', 'scheduledPayments']) assert.equal(compact[key], undefined, key);
+  assert.equal(compact.spendingPlan.allocationByTx, undefined);
+  assert.ok(!JSON.stringify(compact).includes('trendTransactions'));
+
+  const fuller = JSON.parse((await rpc({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'get_overview', arguments: { include: ['activity', 'plans', 'spendingPlan'] } } })).result.content[0].text);
+  assert.deepEqual(fuller.activity, [{ id: 'x1', amount_cents: 420 }]);
+  assert.deepEqual(fuller.recurring, [{ id: 'r1' }]);
+  assert.equal(fuller.scheduledPayments.length, 3);
+  assert.deepEqual(fuller.spendingPlan.allocationByTx, { x1: 'everyday' });
+  assert.equal(fuller.spendingPlan.slices, undefined);
+  assert.equal(fuller.goals, undefined);
+  snapshot.needsSetup = true;
+  assert.equal(JSON.parse((await rpc({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'get_overview', arguments: {} } })).result.content[0].text).needsSetup, true);
+  snapshot.needsSetup = false;
 
   await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_transactions', arguments: { from: '2026-12-01', to: '2026-12-10', search: 'coffee' } } });
   assert.equal(calls.at(-1).url.searchParams.get('view'), 'transactions');

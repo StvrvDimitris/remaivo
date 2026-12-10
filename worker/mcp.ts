@@ -13,9 +13,12 @@ type Tool = { name: string; title: string; description: string; write: boolean; 
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER = { name: "remaivo", title: "Remaivo", version: "1.0.0" };
+// get_overview's optional sections, and how far ahead its due payments reach.
+const SECTIONS = ["activity", "plans", "goals", "investments", "spendingPlan"] as const;
+const UPCOMING_DAYS = 14;
 
 const INSTRUCTIONS = `Remaivo is a personal finance app: accounts, recorded activity (transactions), recurring and pay-later plans, goals, and a period spending plan with buckets.
-- Call get_overview first: it holds today's date in the profile's timezone, the currency, and the IDs of accounts, categories and tags that other tools need.
+- Call get_overview first: it holds today's date in the profile's timezone, the currency, and the IDs of accounts, categories and tags that other tools need. It is compact; ask for more with its include option, or use the filtered tools, only when the question needs it.
 - Amounts you read are in cents (fields ending in _cents). Amounts you send are in currency units: 12.5 means 12.50.
 - Dates are YYYY-MM-DD. Recorded activity must be dated today or earlier; future payments are plans (run_action addRecurring).
 - Changes are real and immediate. Confirm with the person before deleting or archiving anything, and before changes they did not clearly ask for.`;
@@ -90,9 +93,9 @@ const ACTIONS: Record<string, string> = {
 const TOOLS: Tool[] = [
   {
     name: "get_overview", title: "Get overview", write: false,
-    description: "Everything on Remaivo's Overview for this profile: settings (currency, timezone), today's date, accounts and balances, categories, tags, recent activity, recurring and pay-later plans, upcoming payments, goals, and this period's spending plan with buckets. Call it first to learn IDs.",
-    inputSchema: object({}),
-    run: (_, ctx) => ctx.read(null),
+    description: `A compact start: settings (currency, timezone), today's date, active accounts and balances, categories, tags, this month to date against the same days last month, payments due in the next ${UPCOMING_DAYS} days, and a summary of this period's spending plan with its buckets. Call it first to learn IDs. Add include only when the question needs more: activity (this month's transactions; list_transactions filters and pages better), plans (recurring and pay-later plans and every scheduled payment), goals (goals and their entries), investments (valuation snapshots), spendingPlan (the plan in full, with how each transaction is allocated).`,
+    inputSchema: object({ include: { type: "array", items: { type: "string", enum: [...SECTIONS] }, description: "Extra sections to add; leave out for the compact overview." } }),
+    run: async (args, ctx) => overview(await ctx.read(null) as Snapshot, Array.isArray(args.include) ? args.include.map(String) : []),
   },
   {
     name: "list_transactions", title: "List activity", write: false,
@@ -172,6 +175,53 @@ const TOOLS: Tool[] = [
 ];
 
 class ToolError extends Error {}
+
+// The app's snapshot feeds the whole Overview screen and grows with history;
+// an assistant reading it on every question would spend most of its context
+// on it. get_overview sends the parts most questions need and the rest on request.
+type Row = Record<string, unknown>;
+type Snapshot = Row & { needsSetup?: boolean; today?: string; profile?: Row; v3?: { result?: Row; occurrences?: Row[]; events?: Row[] } };
+const rowsOf = (value: unknown) => (Array.isArray(value) ? value : []) as Row[];
+const without = (row: Row, names: string[]) => Object.fromEntries(Object.entries(row).filter(([name]) => !names.includes(name)));
+const lean = (rows: unknown) => rowsOf(rows).map(row => without(row, ["user_id", "created_at"]));
+const active = (rows: unknown) => lean(rowsOf(rows).filter(row => !row.archived));
+const only = (row: Row, names: string[]) => Object.fromEntries(names.filter(name => row[name] !== undefined).map(name => [name, row[name]]));
+const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+function overview(snapshot: Snapshot, include: string[]) {
+  if (!snapshot || snapshot.needsSetup || !snapshot.profile) return snapshot;
+  const today = String(snapshot.today);
+  const horizon = addDays(today, UPCOMING_DAYS);
+  const plan = snapshot.v3?.result;
+  const occurrences = rowsOf(snapshot.v3?.occurrences);
+  const profile = without(snapshot.profile, ["user_id", "created_at"]);
+  const result: Row = {
+    today,
+    profile,
+    accounts: active(snapshot.accounts),
+    categories: active(snapshot.categories),
+    tags: active(snapshot.tags),
+    month: snapshot.month,
+    upcomingPayments: occurrences
+      .filter(o => (o.status === "upcoming" || o.status === "partial") && String(o.due_date) <= horizon)
+      .map(o => only(o, ["id", "title", "type", "due_date", "amount_cents", "paid_cents", "status", "account_id", "destination_account_id", "category_id", "committed", "auto_post"])),
+    spendingPlan: plan ? {
+      note: "Amounts here are in cents.",
+      ...only(plan, ["start", "end", "funding", "target", "unfunded", "totalSpent", "everydaySpent", "commitmentSpent", "upcoming", "protectedRemaining", "actualRemaining", "everydayAllocation", "available", "spendable", "cashShortfall", "daily", "weekly"]),
+      buckets: rowsOf(plan.buckets).map(b => only(b, ["id", "name", "kind", "target_cents", "spent", "planned", "remaining", "deficit"])),
+    } : null,
+    notes: "Archived items are left out (list_archived). Ask again with include for activity, plans, goals, investments or spendingPlan.",
+  };
+  const wanted = new Set(include);
+  if (wanted.has("activity")) result.activity = lean(snapshot.transactions);
+  if (wanted.has("plans")) Object.assign(result, { recurring: lean(snapshot.recurring), installmentPlans: lean(snapshot.installmentPlans), installmentPayments: lean(snapshot.installmentPayments), scheduledPayments: lean(occurrences) });
+  if (wanted.has("goals")) Object.assign(result, { goals: lean(snapshot.goals), goalEntries: lean(snapshot.goalEntries) });
+  if (wanted.has("investments")) result.investmentSnapshots = lean(snapshot.investmentSnapshots);
+  if (wanted.has("spendingPlan") && plan) {
+    result.spendingPlan = { note: "Amounts here are in cents.", ...without(plan, ["slices", "dates"]), recentChanges: snapshot.v3?.events ?? [] };
+  }
+  return result;
+}
 
 function describe(tool: Tool) {
   return {
