@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { handleAuth } from '../worker/auth.ts';
 import { handleOAuth, verifyBearer, validRedirect } from '../worker/oauth.ts';
-import { handleMcp } from '../worker/mcp.ts';
+import { handleMcp, merchantWords } from '../worker/mcp.ts';
 import { rateLimitGroup } from '../worker/rate-limit.ts';
 
 function database() {
@@ -250,7 +250,7 @@ test('The MCP endpoint lists tools and calls the finance API as the connected pr
   assert.equal(await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
 
   const { tools } = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).result;
-  assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_transactions', 'get_insights', 'get_accounts_report', 'list_archived', 'add_transaction', 'edit_transaction', 'delete_transaction', 'set_account_balance', 'run_action']);
+  assert.deepEqual(tools.map(t => t.name), ['get_overview', 'list_transactions', 'get_insights', 'get_accounts_report', 'list_archived', 'suggest_details', 'add_transaction', 'edit_transaction', 'delete_transaction', 'set_account_balance', 'run_action']);
   assert.equal(tools[0].annotations.readOnlyHint, true);
   assert.equal(tools.find(t => t.name === 'delete_transaction').annotations.destructiveHint, true);
   assert.ok(!tools.find(t => t.name === 'run_action').inputSchema.properties.action.enum.includes('restoreBackup'));
@@ -300,6 +300,51 @@ test('The MCP endpoint lists tools and calls the finance API as the connected pr
   assert.equal((await rpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'nope' } })).error.code, -32602);
   assert.equal((await rpc({ jsonrpc: '2.0', id: 10, method: 'unknown/method' })).error.code, -32601);
   assert.equal((await handleMcp(new Request(origin + '/mcp'), connection, callApp)).status, 405);
+});
+
+test('suggest_details proposes details from past activity and flags possible duplicates', async () => {
+  assert.deepEqual(merchantWords('LIDL HELLAS ATHINA 1234'), ['lidl']);
+  assert.deepEqual(merchantWords('Καφέ Ωμέγα'), ['καφε', 'ωμεγα']);
+  assert.deepEqual(merchantWords('BP 0042'), ['bp']);
+  assert.deepEqual(merchantWords('Google Pay'), []);
+
+  const history = [
+    { id: 'x1', date: '2026-12-08', description: 'Lidl groceries', type: 'expense', amount_cents: 2340, account_id: 'bank', category_id: 'groceries', tag_ids: '["necessary"]' },
+    { id: 'x2', date: '2026-11-20', description: 'Lidl', type: 'expense', amount_cents: 1810, account_id: 'bank', category_id: 'groceries', tag_ids: '["necessary"]' },
+    { id: 'x3', date: '2026-10-02', description: 'Lidl snacks', type: 'expense', amount_cents: 450, account_id: 'cash', category_id: 'snacks', tag_ids: '["treat"]' },
+    { id: 'x4', date: '2026-12-09', description: 'Fuel', type: 'expense', amount_cents: 2340, account_id: 'bank', category_id: 'fuel', tag_ids: '[]' },
+  ];
+  const reads = [];
+  const callApp = async request => {
+    const params = new URL(request.url).searchParams;
+    reads.push(Object.fromEntries(params));
+    assert.equal(params.get('view'), 'transactions');
+    assert.equal(request.method, 'GET');
+    const search = params.get('search');
+    const items = history.filter(row => row.date >= params.get('from') && row.date <= params.get('to') && (!search || row.description.toLowerCase().includes(search)));
+    return Response.json({ items, totalPages: 1, today: '2026-12-10' });
+  };
+  const connection = { userId: 'owner', email: 'owner', displayName: 'Me', avatar: null, canWrite: false };
+  const call = async args => {
+    const response = await handleMcp(new Request(origin + '/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'suggest_details', arguments: args } }) }), connection, callApp);
+    return (await response.json()).result;
+  };
+
+  const result = await call({ items: [{ merchant: 'LIDL HELLAS ATHINA', amount: 23.4, date: '2026-12-08' }, { merchant: 'Kiosk Nikos' }] });
+  assert.equal(result.isError, false, 'reading tools work on a read-only connection');
+  const [lidl, kiosk] = JSON.parse(result.content[0].text);
+  assert.equal(lidl.matchedOn, 'lidl');
+  assert.equal(lidl.pastMatches, 3);
+  assert.deepEqual(lidl.suggestion, { type: 'expense', categoryId: 'groceries', tagIds: ['necessary'], accountId: 'bank', description: 'Lidl groceries' });
+  assert.deepEqual(lidl.alternatives.categories.map(c => c.id), ['groceries', 'snacks']);
+  assert.deepEqual(lidl.possibleDuplicates.map(d => d.id), ['x1', 'x4'], 'same amount within three days, whatever the merchant');
+  assert.equal(kiosk.suggestion, null);
+  assert.equal(kiosk.pastMatches, 0);
+  assert.match(kiosk.note, /No past activity/);
+  assert.deepEqual(kiosk.possibleDuplicates, [], 'no amount or date, no duplicate check');
+  assert.ok(reads.every(r => r.from && r.to), 'every search names its date range');
+
+  assert.equal((await call({ items: [] })).isError, true);
 });
 
 test('A read-only connection sees and runs only the reading tools', async () => {
