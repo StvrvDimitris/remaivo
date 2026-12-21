@@ -25,6 +25,7 @@ const INSTRUCTIONS = `Remaivo is a personal finance app: accounts, recorded acti
 - Call get_overview first: it holds today's date in the profile's timezone, the currency, and the IDs of accounts, categories and tags that other tools need. It is compact; ask for more with its include option, or use the filtered tools, only when the question needs it.
 - Amounts you read are in cents (fields ending in _cents). Amounts you send are in currency units: 12.5 means 12.50.
 - Dates are YYYY-MM-DD. Recorded activity must be dated today or earlier; future payments are plans (run_action addRecurring).
+- Money that arrives or leaves early for a later month, such as next month's salary paid now, is recorded on the real day, so balances are right, and counts toward the month it belongs to in Insights and the plan. If it is a scheduled payment, record that payment with run_action v3Settle and today's date: it then counts on its due date by itself, and nothing is posted twice. Otherwise set countsOn on add_transaction.
 - To record purchases from a screenshot, receipt or message, call suggest_details first: it proposes category, tags and account from past activity and flags possible duplicates. Show the proposals before recording.
 - Changes are real and immediate. Confirm with the person before deleting or archiving anything, and before changes they did not clearly ask for.`;
 
@@ -48,6 +49,7 @@ const transactionFields = {
   tagIds: ids("Tag IDs."),
   committed: bool("Expense only: a fixed or committed cost rather than discretionary."),
   excludeFromBudget: bool("Leave this out of the spending plan and monthly totals."),
+  countsOn: date("Only when it belongs to another day than it happened, e.g. next month's salary paid early: the day it counts on in Insights, monthly totals and the plan (within a year). Leave out otherwise; on edit, leaving it out keeps it and sending the transaction's own date clears it."),
 };
 
 // The rest of the app's actions, with their payloads, for run_action.
@@ -88,7 +90,7 @@ const ACTIONS: Record<string, string> = {
   v3Reopen: "{id (bucket)}",
   v3ArchiveBucket: "{id (bucket)}",
   v3Move: "Move unused money between buckets. {from (bucket id or 'everyday'), to, amount}",
-  v3Settle: "Record a scheduled payment as paid. {id (occurrence), date?, amount?, matchId? (link an existing transaction instead of creating one), close? (no more to pay)}",
+  v3Settle: "Record a scheduled payment as paid, also ahead of its due date. Paid in an earlier month or plan period than its due date, it counts on its due date in Insights and the plan, while balances change on the day paid. {id (occurrence), date? (day paid, today or earlier), amount?, matchId? (link an existing transaction instead of creating one), close? (no more to pay)}",
   v3Close: "Mark a partly paid scheduled payment done. {id (occurrence)}",
   v3Skip: "Skip a scheduled payment. {id (occurrence)}",
   v3Reschedule: "{id (occurrence), date (today or later)}",

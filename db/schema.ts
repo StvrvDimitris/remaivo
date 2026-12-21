@@ -82,6 +82,9 @@ export const transactions = sqliteTable("transactions", {
   description: text("description").notNull(),
   amountCents: integer("amount_cents").notNull(),
   date: text("date").notNull(),
+  // The day it belongs to in Insights and the plan, when that differs from
+  // the day money moved: January's salary paid early on 21 December.
+  countsOn: text("counts_on"),
   status: text("status").notNull().default("posted"),
   committed: integer("committed", { mode: "boolean" }).notNull().default(false),
   countsMonthly: integer("counts_monthly", { mode: "boolean" }).notNull().default(true),

@@ -1187,5 +1187,12 @@ export const greek: Record<string,string> = {
   "Spending faster": "Ταχύτερα έξοδα",
   "Spending slower": "Πιο αργά έξοδα",
   "Faster than even pace": "Ταχύτερα από τον σταθερό ρυθμό",
-  "Slower than even pace": "Πιο αργά από τον σταθερό ρυθμό"
+  "Slower than even pace": "Πιο αργά από τον σταθερό ρυθμό",
+  "Counts on": "Μετράει στις",
+  "The day it happened": "Την ημέρα που έγινε",
+  "For money that belongs to another month, such as next month's salary paid early. Balances change on the day it happened; Insights and the plan count it on this day.": "Για χρήματα που ανήκουν σε άλλον μήνα, όπως ο μισθός του επόμενου μήνα που μπήκε νωρίτερα. Τα υπόλοιπα αλλάζουν την ημέρα που έγινε· οι Αναλύσεις και το πλάνο το μετρούν αυτή την ημέρα.",
+  "Paid ahead of time, it still counts on": "Αν πληρωθεί νωρίτερα, μετράει και πάλι στις",
+  ", its due date, in Insights and the plan. Balances change on the day it was paid.": ", την προθεσμία του, στις Αναλύσεις και στο πλάνο. Τα υπόλοιπα αλλάζουν την ημέρα που πληρώθηκε.",
+  "Choose a valid date for when it counts.": "Επιλέξτε έγκυρη ημερομηνία για το πότε μετράει.",
+  "It can count on a day up to a year from when it happened.": "Μπορεί να μετράει σε ημέρα έως έναν χρόνο από τότε που έγινε."
 };

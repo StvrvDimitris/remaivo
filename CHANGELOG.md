@@ -27,6 +27,11 @@
 - A category signal shows both periods' totals and a tree of how each subcategory moved, including subcategories with nothing this period. Click one to filter Insights to it.
 - **Concentration** also shows the single top category and top description.
 
+**Money that arrives early**
+- A transaction can count on a different day from when it happened, such as January's salary paid on 21 December. Balances and Activity follow the real day; Insights, monthly totals and the plan count it on its own day. Set it from the folded **Counts on** line when you add or correct a transaction, up to a year either way.
+- Recording a plan payment before its due date does this for you when it falls in an earlier month or plan period: it counts on its due date, and the Record form says so.
+- AI assistants connected through MCP can do the same, with `countsOn` on add and edit, or by recording the plan payment.
+
 ## 1.3.0 (2026-11-04)
 
 **Backups you can restore**

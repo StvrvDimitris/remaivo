@@ -10,6 +10,8 @@ globalThis.__ledgerSpare = spareHelpers;
 import { reportingClass, isLedgerType } from '../app/transaction-classification.ts';
 import { accountFlow } from '../app/investment-valuations.ts';
 import * as defaultNames from '../app/default-names.ts';
+import * as statistics from '../app/statistics.ts';
+globalThis.__ledgerStatistics = statistics;
 
 // Every account balance must equal the sum of its posted entries once opening balances exist.
 function ledgerTotal(db, accountId) {
@@ -107,8 +109,9 @@ const v3Snapshot = async () => ({});
 const isLedgerType = (type) => ['opening_balance', 'balance_adjustment'].includes(type);
 const { defaultAccountName, defaultCategories, defaultPlanName, nameLanguage, otherNames } = globalThis.__ledgerNames;
 class ArchiveError extends Error { status = 409; }
+const { buildStatistics, comparisonRange, effectiveComparison } = globalThis.__ledgerStatistics;
 ${fs.readFileSync('app/api/finance/route.ts', 'utf8').replace(/^import[^\n]*\r?\n/gm, '')}`, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText);
-const { POST } = await import(pathToFileURL(path.join(routeScratch, 'route.mjs')));
+const { POST, GET } = await import(pathToFileURL(path.join(routeScratch, 'route.mjs')));
 const post = (action, payload = {}) => POST(new Request('https://example.invalid/api/finance', {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, payload }),
 }));
@@ -226,3 +229,27 @@ for (const [directory, migration] of [['drizzle','0030'],['cloudflare/migrations
   db.close();
  });
 }
+
+test('Money that belongs to another month keeps its real date for balances and counts on its own day in Insights', async () => {
+  sqlite.prepare("INSERT INTO accounts(id,user_id,name,type,balance_cents) VALUES('counts-bank','owner','Counts bank','bank',0)").run();
+  const income = (from, to) => GET(new Request(`https://example.invalid/api/finance?view=statistics&mode=income&period=custom&comparison=none&accountId=counts-bank&from=${from}&to=${to}`)).then(response => response.json()).then(body => body.summary.income);
+  assert.equal((await post('addTransaction', { type: 'income', amount: '1500', description: 'November salary', date: '2026-10-08', countsOn: '2026-11-01', accountId: 'counts-bank' })).status, 200);
+  const salary = sqlite.prepare("SELECT * FROM transactions WHERE account_id = 'counts-bank' AND description = 'November salary'").get();
+  assert.deepEqual([salary.date, salary.counts_on], ['2026-10-08', '2026-11-01']);
+  assert.equal(balance(sqlite, 'counts-bank'), 150000);
+  assert.equal(await income('2026-10-01', '2026-10-31'), 0);
+  assert.equal(await income('2026-11-01', '2026-11-30'), 150000);
+  // The same day as the date, or a blank one, stores nothing; more than a year away is refused.
+  assert.equal((await post('addTransaction', { type: 'income', amount: '10', description: 'Refund', date: '2026-10-08', countsOn: '2026-10-08', accountId: 'counts-bank' })).status, 200);
+  assert.equal(sqlite.prepare("SELECT counts_on FROM transactions WHERE description = 'Refund'").get().counts_on, null);
+  assert.equal((await post('addTransaction', { type: 'income', amount: '10', description: 'Far', date: '2026-10-08', countsOn: '2027-12-01', accountId: 'counts-bank' })).status, 400);
+  assert.equal((await post('addTransaction', { type: 'income', amount: '10', description: 'Bad', date: '2026-10-08', countsOn: '2026-13-01', accountId: 'counts-bank' })).status, 400);
+  // An edit without the field keeps it; an empty one clears it.
+  const edit = extra => post('editTransaction', { transactionId: salary.id, type: 'income', amount: '1500', description: 'November salary', date: '2026-10-08', accountId: 'counts-bank', ...extra });
+  assert.equal((await edit({})).status, 200);
+  assert.equal(sqlite.prepare('SELECT counts_on FROM transactions WHERE id = ?').get(salary.id).counts_on, '2026-11-01');
+  assert.equal((await edit({ countsOn: '' })).status, 200);
+  assert.equal(sqlite.prepare('SELECT counts_on FROM transactions WHERE id = ?').get(salary.id).counts_on, null);
+  assert.equal(await income('2026-10-01', '2026-10-31'), 151000);
+  assert.equal(balance(sqlite, 'counts-bank'), 151000);
+});

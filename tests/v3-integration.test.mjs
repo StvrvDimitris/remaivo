@@ -391,3 +391,49 @@ test('Recorded recurring expenses round up once; matching an existing transactio
   assert.equal(account.balance_cents,total,account.id);
  }
 });
+test('A payment made ahead of a later month or plan period counts on its due date',()=>{
+ assert.equal(engine.earlyCountsOn('2026-12-21','2027-01-01'),'2027-01-01'); // January's salary paid in December.
+ assert.equal(engine.earlyCountsOn('2026-12-21','2026-12-23'),null); // Early within the same month and period.
+ assert.equal(engine.earlyCountsOn('2026-12-21','2026-12-23','2027-01-01'),null);
+ assert.equal(engine.earlyCountsOn('2026-09-24','2026-09-25','2026-09-25'),'2026-09-25'); // A payday period ends on the due date.
+ assert.equal(engine.earlyCountsOn('2027-01-03','2027-01-01'),null); // Late payments count when paid.
+ assert.equal(engine.earlyCountsOn('2027-01-01','2027-01-01'),null);
+ assert.equal(engine.earlyCountsOn('2026-01-01','2027-01-15'),null); // Never more than a year apart.
+ assert.equal(engine.countedOn({date:'2026-12-21',counts_on:'2027-01-01'}),'2027-01-01');
+ assert.equal(engine.countedOn({date:'2026-12-21',counts_on:null}),'2026-12-21');
+});
+test('The plan counts a transaction in the period it counts on, once it has happened',()=>{
+ const early=tx('october-rent',50000,{date:'2026-09-17',counts_on:'2026-10-01',committed:1});
+ const septemberRent=tx('september-rent',40000,{date:'2026-08-28',counts_on:'2026-09-01',committed:1});
+ const lunch=tx('lunch',1500,{date:'2026-08-31',counts_on:'2026-09-01'});
+ const september=engine.buildBudget({...base,transactions:[early,septemberRent,lunch]});
+ assert.equal(september.totalSpent,41500); // October's rent is not September spending.
+ assert.equal(september.commitmentSpent,40000);
+ assert.equal(september.everydaySpent,1500);
+ assert.equal(september.weekly.spent,0); // Everyday money that left before the period sits on its first day.
+ const october=engine.buildBudget({...base,today:'2026-10-02',start:'2026-10-01',end:'2026-11-01',transactions:[early]});
+ assert.equal(october.totalSpent,50000);
+});
+test('Recording a scheduled payment early keeps its real date and counts on its due date',async()=>{
+ const owner='early-owner';
+ sqlite.prepare("INSERT INTO accounts(id,user_id,name,type,balance_cents) VALUES('early-bank',?,'Bank','bank',100000)").run(owner);
+ sqlite.prepare("INSERT INTO v3_periods(id,user_id,start_date,end_date,version_id,funding_cents) VALUES('early-period',?,'2026-08-25','2026-09-25','early-version',0)").run(owner);
+ const plan=sqlite.prepare("INSERT INTO recurring_plans(id,user_id,title,type,amount_cents,account_id,frequency,next_date,committed) VALUES(?,?,?,?,?,'early-bank','monthly',?,1)");
+ plan.run('early-salary',owner,'Salary','income',150000,'2026-10-01');
+ plan.run('early-rent',owner,'Rent','expense',50000,'2026-09-20');
+ plan.run('early-bill',owner,'Phone','expense',2000,'2026-09-25');
+ await v3.generateOccurrences(owner,base.today);
+ const posted=planId=>sqlite.prepare('SELECT date,counts_on,amount_cents FROM transactions WHERE user_id=? AND recurring_plan_id=? ORDER BY date').all(owner,planId).map(row=>({...row}));
+ await v3.settleOccurrence(owner,'recurring:early-salary:2026-10-01',base.today);
+ assert.deepEqual(posted('early-salary'),[{date:base.today,counts_on:'2026-10-01',amount_cents:150000}]);
+ assert.equal(sqlite.prepare("SELECT balance_cents n FROM accounts WHERE id='early-bank'").get().n,250000); // The balance moves now.
+ assert.equal(sqlite.prepare("SELECT next_date n FROM recurring_plans WHERE id='early-salary'").get().n,'2026-11-01'); // October's salary is not expected again.
+ await v3.settleOccurrence(owner,'recurring:early-rent:2026-09-20',base.today);
+ assert.deepEqual(posted('early-rent'),[{date:base.today,counts_on:null,amount_cents:50000}]); // Same month and period.
+ await v3.settleOccurrence(owner,'recurring:early-bill:2026-09-25','2026-09-24');
+ assert.deepEqual(posted('early-bill'),[{date:'2026-09-24',counts_on:'2026-09-25',amount_cents:2000}]); // Next payday period.
+ // Matching money already recorded keeps its date and gains the due date.
+ sqlite.prepare("INSERT INTO transactions(id,user_id,account_id,type,description,amount_cents,date) VALUES('early-recorded',?,'early-bank','income','Salary',150000,?)").run(owner,base.today);
+ await v3.settleOccurrence(owner,'recurring:early-salary:2026-11-01',base.today,150000,'early-recorded');
+ assert.deepEqual({...sqlite.prepare("SELECT date,counts_on,recurring_plan_id FROM transactions WHERE id='early-recorded'").get()},{date:base.today,counts_on:'2026-11-01',recurring_plan_id:'early-salary'});
+});

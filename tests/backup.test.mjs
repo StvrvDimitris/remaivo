@@ -136,7 +136,7 @@ test('A backup holds every profile and every table of user data, but no sign-in 
   const before = copy(rowsFor('alice'));
   const backup = copy(await exportBackup());
   assert.equal(backup.format, 'remaivo-backup');
-  assert.equal(backup.version, 7);
+  assert.equal(backup.version, 8);
   assert.ok(!Number.isNaN(Date.parse(backup.exportedAt)));
   assert.deepEqual(backup.profiles, [
     { userId: 'alice', name: 'Alice', color: '#123456', icon: 'A', owner: true },
@@ -278,7 +278,7 @@ test('A bad file is refused before anything changes', async () => {
     await assert.rejects(previewRestore('alice', file), BackupError);
     await assert.rejects(restoreBackup('alice', file), BackupError);
   }
-  await assert.rejects(restoreBackup('alice', edited(file => { file.version = 8; })), /newer version/);
+  await assert.rejects(restoreBackup('alice', edited(file => { file.version = 9; })), /newer version/);
   await assert.rejects(restoreBackup('alice', edited(file => { file.tables.accounts[0]['name" = 1; DROP TABLE accounts; --'] = 'x'; })), /no longer uses/);
   assert.deepEqual(copy(rowsFor('alice')), before);
 });
