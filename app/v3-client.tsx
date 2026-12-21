@@ -46,45 +46,32 @@ function ProfileCard({displayName,profilesHref,signOutHref}:{displayName:string;
  </section>;
 }
 
-// Claude has a link that fills in its connector form. ChatGPT and Gemini have
-// none, so their buttons copy the address and open the page where it is pasted.
-const assistantGuides={
- ChatGPT:{open:'https://chatgpt.com/plugins',note:"Do this once in a browser, not in the ChatGPT phone app. Not every ChatGPT plan offers it.",steps:[
-  "Press the button below. It copies Remaivo's address and opens ChatGPT.",
-  "Press + and choose Add custom MCP server.",
-  "Type Remaivo as the name and paste the address as the Server URL.",
-  "Choose OAuth, accept the warning and create it. Then install it and sign in here.",
-  "In a chat, type @ and pick Remaivo.",
- ]},
- Gemini:{open:'https://gemini.google.com/devmode',note:"Do this once in a browser on a computer, not in the Gemini phone app. Not every Google account offers it yet.",steps:[
-  "Press the button below. It copies Remaivo's address and opens Gemini's Developer Mode.",
-  "Press + Create new, paste the address as the MCP Server URL and press Next.",
-  "Accept the security notice, press Connect and sign in here.",
-  "Type Remaivo as the name and press Connect.",
-  "In a chat, type @Remaivo and ask.",
- ]},
-};
-
+// Claude has a link that fills in its connector form. ChatGPT has none, so its
+// button copies the address and opens the page where it is pasted.
 function AssistantsCard({currency}:{currency:string}){
  const { t: tr } = useTranslation();
- const [guide,setGuide]=useState<keyof typeof assistantGuides|null>(null);
+ const [guide,setGuide]=useState(false);
  const [copied,setCopied]=useState(false);
  // Settings only ever renders in the browser.
  const origin=typeof window==='undefined'?'':window.location.origin;
  const address=`${origin}/mcp`;
  const claude=`https://claude.ai/customize/connectors?${new URLSearchParams({modal:'add-custom-connector',connectorName:'Remaivo',connectorUrl:address})}`;
  const copy=()=>void navigator.clipboard?.writeText(address).then(()=>setCopied(true),()=>setCopied(false));
- const open=(name:keyof typeof assistantGuides)=>{setCopied(false);setGuide(name);};
- const shown=guide&&assistantGuides[guide];
  return <section className="v3-card v3-assistants"><div className="v3-section-head"><div><span className="v3-eyebrow">{tr("AI ASSISTANTS")}</span><h2>{tr("Use Remaivo from an AI chat")}</h2></div></div>
-  <p>{tr("Connect Claude, ChatGPT, Gemini or another assistant to check and record your money by talking.")}</p>
+  <p>{tr("Connect Claude, ChatGPT or another assistant to check and record your money by talking.")}</p>
   {origin.startsWith('http:')&&<p>{tr("AI chats can only reach Remaivo at a public https address, so connecting won't work from this one.")}</p>}
-  <div className="v3-assistant-buttons"><a className="v3-primary" href={claude} target="_blank" rel="noreferrer">{tr("Connect Claude")}</a><button type="button" className="v3-primary" onClick={()=>open('ChatGPT')}>{tr("Connect ChatGPT")}</button><button type="button" className="v3-primary" onClick={()=>open('Gemini')}>{tr("Connect Gemini")}</button></div>
+  <div className="v3-assistant-buttons"><a className="v3-primary" href={claude} target="_blank" rel="noreferrer">{tr("Connect Claude")}</a><button type="button" className="v3-primary" onClick={()=>{setCopied(false);setGuide(true);}}>{tr("Connect ChatGPT")}</button></div>
   <p>{tr("Claude opens with everything filled in: press Add, then Connect, and sign in here.")} <a href="/auth/connections">{tr("See connected apps")}</a></p>
-  {guide&&shown&&<Dialog currency={currency} title={tr(`Connect ${guide}`)} subtitle={tr(shown.note)} close={()=>setGuide(null)}>
-   <ol className="v3-assistant-steps">{shown.steps.map(step=><li key={step}>{tr(step)}</li>)}</ol>
+  {guide&&<Dialog currency={currency} title={tr("Connect ChatGPT")} subtitle={tr("Do this once in a browser, not in the ChatGPT phone app. Not every ChatGPT plan offers it.")} close={()=>setGuide(false)}>
+   <ol className="v3-assistant-steps">
+    <li>{tr("Press the button below. It copies Remaivo's address and opens ChatGPT.")}</li>
+    <li>{tr("Press + and choose Add custom MCP server.")}</li>
+    <li>{tr("Type Remaivo as the name and paste the address as the Server URL.")}</li>
+    <li>{tr("Choose OAuth, accept the warning and create it. Then install it and sign in here.")}</li>
+    <li>{tr("In a chat, type @ and pick Remaivo.")}</li>
+   </ol>
    <code className="v3-assistant-address">{address}</code>
-   <div className="v3-assistant-copy">{copied&&<span role="status">{tr("Address copied")}</span>}<button type="button" className="v3-secondary" onClick={copy}>{tr("Copy address")}</button><a className="v3-primary" href={shown.open} target="_blank" rel="noreferrer" onClick={copy}>{tr(`Copy and open ${guide}`)}</a></div>
+   <div className="v3-assistant-copy">{copied&&<span role="status">{tr("Address copied")}</span>}<button type="button" className="v3-secondary" onClick={copy}>{tr("Copy address")}</button><a className="v3-primary" href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer" onClick={copy}>{tr("Copy and open ChatGPT")}</a></div>
   </Dialog>}
  </section>;
 }

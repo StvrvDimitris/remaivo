@@ -1198,11 +1198,10 @@ export const greek: Record<string,string> = {
 
   "AI ASSISTANTS": "ΒΟΗΘΟΙ AI",
   "Use Remaivo from an AI chat": "Χρησιμοποιήστε το Remaivo από μια συνομιλία AI",
-  "Connect Claude, ChatGPT, Gemini or another assistant to check and record your money by talking.": "Συνδέστε το Claude, το ChatGPT, το Gemini ή άλλον βοηθό για να ελέγχετε και να καταγράφετε τα οικονομικά σας μιλώντας.",
+  "Connect Claude, ChatGPT or another assistant to check and record your money by talking.": "Συνδέστε το Claude, το ChatGPT ή άλλον βοηθό για να ελέγχετε και να καταγράφετε τα οικονομικά σας μιλώντας.",
   "AI chats can only reach Remaivo at a public https address, so connecting won't work from this one.": "Οι βοηθοί AI φτάνουν το Remaivo μόνο σε δημόσια διεύθυνση https, οπότε η σύνδεση δεν θα λειτουργήσει από εδώ.",
   "Connect Claude": "Σύνδεση Claude",
   "Connect ChatGPT": "Σύνδεση ChatGPT",
-  "Connect Gemini": "Σύνδεση Gemini",
   "Claude opens with everything filled in: press Add, then Connect, and sign in here.": "Το Claude ανοίγει με όλα συμπληρωμένα: πατήστε Add, μετά Connect, και συνδεθείτε εδώ.",
   "See connected apps": "Δείτε τις συνδεδεμένες εφαρμογές",
   "Do this once in a browser, not in the ChatGPT phone app. Not every ChatGPT plan offers it.": "Κάντε το μία φορά σε browser, όχι στην εφαρμογή ChatGPT του κινητού. Δεν το προσφέρουν όλα τα πακέτα του ChatGPT.",
@@ -1211,14 +1210,7 @@ export const greek: Record<string,string> = {
   "Type Remaivo as the name and paste the address as the Server URL.": "Γράψτε Remaivo ως όνομα και επικολλήστε τη διεύθυνση στο Server URL.",
   "Choose OAuth, accept the warning and create it. Then install it and sign in here.": "Επιλέξτε OAuth, αποδεχτείτε την προειδοποίηση και δημιουργήστε το. Μετά εγκαταστήστε το και συνδεθείτε εδώ.",
   "In a chat, type @ and pick Remaivo.": "Σε μια συνομιλία, πληκτρολογήστε @ και επιλέξτε Remaivo.",
-  "Do this once in a browser on a computer, not in the Gemini phone app. Not every Google account offers it yet.": "Κάντε το μία φορά σε browser υπολογιστή, όχι στην εφαρμογή Gemini του κινητού. Δεν το προσφέρουν ακόμη όλοι οι λογαριασμοί Google.",
-  "Press the button below. It copies Remaivo's address and opens Gemini's Developer Mode.": "Πατήστε το παρακάτω κουμπί. Αντιγράφει τη διεύθυνση του Remaivo και ανοίγει το Developer Mode του Gemini.",
-  "Press + Create new, paste the address as the MCP Server URL and press Next.": "Πατήστε + Create new, επικολλήστε τη διεύθυνση στο MCP Server URL και πατήστε Next.",
-  "Accept the security notice, press Connect and sign in here.": "Αποδεχτείτε την προειδοποίηση ασφαλείας, πατήστε Connect και συνδεθείτε εδώ.",
-  "Type Remaivo as the name and press Connect.": "Γράψτε Remaivo ως όνομα και πατήστε Connect.",
-  "In a chat, type @Remaivo and ask.": "Σε μια συνομιλία, γράψτε @Remaivo και ρωτήστε.",
   "Address copied": "Η διεύθυνση αντιγράφηκε",
   "Copy address": "Αντιγραφή διεύθυνσης",
-  "Copy and open ChatGPT": "Αντιγραφή και άνοιγμα ChatGPT",
-  "Copy and open Gemini": "Αντιγραφή και άνοιγμα Gemini"
+  "Copy and open ChatGPT": "Αντιγραφή και άνοιγμα ChatGPT"
 };

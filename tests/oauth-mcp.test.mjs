@@ -187,26 +187,6 @@ test('Refreshing rotates both tokens; the old ones stop working', async () => {
   assert.equal((await refresh(next.refresh_token)).token_type, 'Bearer');
 });
 
-test('A client with a secret keeps its refresh token, as Gemini expects', async () => {
-  const { env } = setup();
-  const cookie = await signIn(env);
-  const { client } = await registerClient(env, { client_name: 'Gemini', redirect_uris: [callback], token_endpoint_auth_method: 'client_secret_post' });
-  const { verifier, challenge } = pkce();
-  const code = (await approve(env, cookie, client.client_id, challenge)).searchParams.get('code');
-  const post = async fields => (await route(env, '/oauth/token', form({ client_id: client.client_id, client_secret: client.client_secret, ...fields }))).json();
-  const tokens = await post({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: callback });
-  const refresh = token => post({ grant_type: 'refresh_token', refresh_token: token });
-  const next = await refresh(tokens.refresh_token);
-  assert.equal(next.refresh_token, tokens.refresh_token);
-  assert.notEqual(next.access_token, tokens.access_token);
-  assert.equal(await verifyBearer(bearer(tokens.access_token), env), null);
-  assert.ok(await verifyBearer(bearer(next.access_token), env));
-  assert.ok(await verifyBearer(bearer((await refresh(tokens.refresh_token)).access_token), env));
-  // Without its secret the refresh token is refused.
-  const bare = await (await route(env, '/oauth/token', form({ grant_type: 'refresh_token', client_id: client.client_id, refresh_token: tokens.refresh_token }))).json();
-  assert.equal(bare.error, 'invalid_client');
-});
-
 test('Changing the password, disconnecting, or revoking ends a connection', async () => {
   const { env } = setup();
   const { cookie, client, tokens } = await connect(env);
