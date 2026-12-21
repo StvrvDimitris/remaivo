@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+**Connect buttons for AI assistants**
+- Settings has **Connect Claude**, **Connect ChatGPT** and **Connect Gemini** buttons under AI assistants. Claude opens with everything filled in; ChatGPT and Gemini get the address copied and the steps listed.
+- Assistants that sign in with a client secret keep their refresh token when they refresh, as Google asks for Gemini. Others still get a new one each time.
+
 ## 1.4.0 (2026-12-21)
 
 **Use Remaivo from AI assistants**

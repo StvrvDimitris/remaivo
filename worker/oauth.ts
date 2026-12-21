@@ -9,8 +9,9 @@
 //    token and a refresh token, and calls /mcp with the access token.
 //
 // Each approval is one row in auth_grants holding that connection's current
-// tokens; refreshing rotates both. Tokens are random and stored only as hashes
-// that also cover the password, like sessions, so changing the password
+// tokens; refreshing replaces the access token, and the refresh token too
+// unless the assistant has a client secret. Tokens are random and stored only
+// as hashes that also cover the password, like sessions, so changing the password
 // disconnects every assistant. A profile can see and disconnect its
 // assistants at /auth/connections.
 
@@ -305,15 +306,19 @@ async function token(request: Request, env: AuthEnv) {
   }
 
   if (grantType === "refresh_token") {
-    const presented = await tokenHash(form.get("refresh_token") ?? "", key);
+    const given = form.get("refresh_token") ?? "";
+    const presented = await tokenHash(given, key);
     const grant = await env.DB.prepare("SELECT id, client_id, scope FROM auth_grants WHERE refresh_hash = ? AND refresh_expires_at > ?").bind(presented, now()).first<{ id: string; client_id: string; scope: string }>();
     if (!grant || grant.client_id !== client.client_id) return oauthError("invalid_grant", "This connection has ended. Connect again.");
     const tokens = issue(grant.scope);
+    // A client with a secret proves itself on every refresh, so it keeps its
+    // refresh token, as Gemini expects. Public clients get a new one each time.
+    const refresh = client.secret_hash ? given : tokens.refresh;
     const t = now();
     const updated = await env.DB.prepare("UPDATE auth_grants SET access_hash = ?, access_expires_at = ?, refresh_hash = ?, refresh_expires_at = ?, last_used_at = ? WHERE id = ? AND refresh_hash = ?")
-      .bind(await tokenHash(tokens.access, key), t + ACCESS_LIFETIME, await tokenHash(tokens.refresh, key), t + REFRESH_LIFETIME, t, grant.id, presented).run();
+      .bind(await tokenHash(tokens.access, key), t + ACCESS_LIFETIME, await tokenHash(refresh, key), t + REFRESH_LIFETIME, t, grant.id, presented).run();
     if (!Number(updated.meta.changes)) return oauthError("invalid_grant", "This refresh token was already used.");
-    return json(tokens.body);
+    return json({ ...tokens.body, refresh_token: refresh });
   }
   return oauthError("unsupported_grant_type", "Use authorization_code or refresh_token.");
 }
