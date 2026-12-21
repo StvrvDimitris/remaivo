@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { ensureFinanceSchema } from './ensure';
 import { addCalendarInterval } from '../app/finance-dates';
-import { buildBudget, bucketsOverlap, consumesBudget, parseCategoryIds, withSubcategories, periodFor, plusDays, type BudgetConfig, type Bucket, type Occurrence, type MoneyAccount, type MoneyTransaction, type Assignment } from '../app/v3-engine';
+import { buildBudget, bucketsOverlap, consumesBudget, earlyCountsOn, parseCategoryIds, withSubcategories, periodFor, plusDays, type BudgetConfig, type Bucket, type Occurrence, type MoneyAccount, type MoneyTransaction, type Assignment } from '../app/v3-engine';
 import { spareRoundUpCents, spareTransferStatements, type SpareSettings } from '../app/spare-change';
 
 const rows=async<T>(sql:string,...args:unknown[])=>(await env.DB.prepare(sql).bind(...args).all<T>()).results;
@@ -27,7 +27,7 @@ export async function currentPeriod(user:string,today:string){
    : await env.DB.prepare('SELECT * FROM v3_periods WHERE user_id=? AND start_date=? AND end_date=?').bind(user,bounds.start,bounds.end).first<{id:string;start_date:string;end_date:string;version_id:string;funding_cents:number}>();
  if(!period){
    const accounts=await rows<MoneyAccount>('SELECT * FROM accounts WHERE user_id=? AND archived=0',user);
-   const actuals=await rows<MoneyTransaction>("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=? AND date<? AND date<=?",user,bounds.start,bounds.end,today);
+   const actuals=await rows<MoneyTransaction>("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=date(?,'-366 days') AND COALESCE(counts_on,date)>=? AND COALESCE(counts_on,date)<? AND date<=?",user,bounds.start,bounds.start,bounds.end,today);
    const cash=accounts.filter(a=>a.include_spendable&&a.type!=='investment').reduce((a,b)=>a+b.balance_cents,0);
    const funding=Math.max(0,Math.min(desired.target,cash+actuals.filter(consumesBudget).reduce((a,b)=>a+b.amount_cents,0)));
    const periodId=id();const templates=readBuckets(await rows<Bucket>('SELECT * FROM v3_bucket_templates WHERE user_id=? AND archived=0 ORDER BY priority',user));
@@ -35,7 +35,7 @@ export async function currentPeriod(user:string,today:string){
    for(const b of templates){let rollover=0;const previous=await env.DB.prepare('SELECT bp.*,p.start_date,p.end_date FROM v3_bucket_periods bp JOIN v3_periods p ON p.id=bp.period_id WHERE bp.user_id=? AND bp.bucket_id=? AND p.end_date<=? ORDER BY p.end_date DESC LIMIT 1').bind(user,b.id,bounds.start).first<Bucket&{start_date:string;end_date:string;period_id:string}>();
     if(previous&&b.rollover!=='none'&&!previous.released){
       const pastBuckets=withCovers(readBuckets(await rows<Bucket>('SELECT bucket_id AS id,name,kind,category_ids,tag_ids,target_cents,priority,rollover,rollover_cap,destination_id,released FROM v3_bucket_periods WHERE user_id=? AND period_id=?',user,previous.period_id)),await categoryTree(user));
-      const pastTransactions=await rows<MoneyTransaction>("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=? AND date<?",user,previous.start_date,previous.end_date);
+      const pastTransactions=await rows<MoneyTransaction>("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=date(?,'-366 days') AND COALESCE(counts_on,date)>=? AND COALESCE(counts_on,date)<?",user,previous.start_date,previous.start_date,previous.end_date);
       const pastAssignments=await rows<Assignment>('SELECT * FROM v3_assignments WHERE user_id=?',user);
       const past=buildBudget({today:plusDays(previous.end_date,-1),start:previous.start_date,end:previous.end_date,config:desired,funding:0,accounts:[],transactions:pastTransactions,buckets:pastBuckets,occurrences:[],assignments:pastAssignments});
       const used=past.buckets.find(x=>x.id===b.id)?.spent||0;const left=previous.target_cents-used;
@@ -75,6 +75,13 @@ export async function generateOccurrences(user:string,today:string){
  if(cancellations.length)await env.DB.batch(cancellations);
 }
 
+// Paid before its due date in an earlier month or plan period, a payment still
+// counts on its due date: January's salary arriving on 21 December is January's.
+async function dueDateCount(user:string,paid:string,due:string){
+ if(paid>=due)return null;
+ const period=await env.DB.prepare('SELECT end_date FROM v3_periods WHERE user_id=? AND start_date<=? AND end_date>? ORDER BY start_date DESC,end_date DESC LIMIT 1').bind(user,paid,paid).first<{end_date:string}>();
+ return earlyCountsOn(paid,due,period?.end_date);
+}
 // A recurring payment can be closed with whatever was actually paid, less or more than planned.
 // Installments are debt, so they only accept amounts up to what is still owed.
 export async function settleOccurrence(user:string,oid:string,date:string,amountInput?:number,matchId?:string,close=false){
@@ -83,8 +90,9 @@ export async function settleOccurrence(user:string,oid:string,date:string,amount
  if(['saving','investment'].includes(o.type)&&!o.destination_account_id)throw new Error('Choose a destination account in the plan before recording this transfer.');
  if(!o.account_id||!await env.DB.prepare('SELECT id FROM accounts WHERE id=? AND user_id=? AND archived=0').bind(o.account_id,user).first())throw new Error('Choose an active payment account first.');
  if(o.destination_account_id&&(o.destination_account_id===o.account_id||!await env.DB.prepare('SELECT id FROM accounts WHERE id=? AND user_id=? AND archived=0').bind(o.destination_account_id,user).first()))throw new Error('Choose a different active destination account.');
- const token=id();const txId=matchId||id();const newPaid=o.paid_cents+amount;const status=newPaid>=o.amount_cents||(flexible&&close)?'paid':'partial';
- if(matchId){const tx=await env.DB.prepare("SELECT * FROM transactions WHERE id=? AND user_id=? AND status='posted'").bind(matchId,user).first<MoneyTransaction>();if(!tx||tx.type!==o.type||tx.account_id!==o.account_id||tx.amount_cents!==amount||tx.recurring_plan_id||tx.installment_plan_id||tx.destination_account_id!==o.destination_account_id)throw new Error('Choose an unlinked transaction of the same type, account and amount.');}
+ const token=id();const txId=matchId||id();let paidOn=date;const newPaid=o.paid_cents+amount;const status=newPaid>=o.amount_cents||(flexible&&close)?'paid':'partial';
+ if(matchId){const tx=await env.DB.prepare("SELECT * FROM transactions WHERE id=? AND user_id=? AND status='posted'").bind(matchId,user).first<MoneyTransaction>();if(!tx||tx.type!==o.type||tx.account_id!==o.account_id||tx.amount_cents!==amount||tx.recurring_plan_id||tx.installment_plan_id||tx.destination_account_id!==o.destination_account_id)throw new Error('Choose an unlinked transaction of the same type, account and amount.');paidOn=tx.date;}
+ const countsOn=await dueDateCount(user,paidOn,o.due_date);
  const spareSettings=!matchId&&o.type==='expense'?await env.DB.prepare('SELECT spare_enabled,spare_source_id,spare_destination_id,spare_multiplier FROM profiles WHERE user_id=?').bind(user).first<SpareSettings>():null;
  const spare=!matchId&&o.type==='expense'?spareRoundUpCents(amount,o.account_id,false,spareSettings):0;
  const spareDestination=spare&&spareSettings?.spare_destination_id?await env.DB.prepare('SELECT type FROM accounts WHERE id=? AND user_id=? AND archived=0').bind(spareSettings.spare_destination_id,user).first<{type:string}>():null;
@@ -92,16 +100,16 @@ export async function settleOccurrence(user:string,oid:string,date:string,amount
  const statements=[env.DB.prepare("UPDATE v3_occurrences SET paid_cents=?,status=?,transaction_id=?,settlement_token=? WHERE id=? AND user_id=? AND paid_cents=? AND status IN ('upcoming','partial')").bind(newPaid,status,txId,token,o.id,user,o.paid_cents)];
  const recurringId=o.source_kind==='recurring'?o.source_id:null;
  const payment=o.source_kind==='installment'?await env.DB.prepare('SELECT plan_id FROM installment_payments WHERE id=? AND user_id=?').bind(o.source_id,user).first<{plan_id:string}>():null;
- if(matchId)statements.push(env.DB.prepare(`UPDATE transactions SET recurring_plan_id=?,installment_plan_id=?,committed=? WHERE id=? AND user_id=? AND ${guard}`).bind(recurringId,payment?.plan_id||null,o.committed,txId,user,o.id,user,token));
+ if(matchId)statements.push(env.DB.prepare(`UPDATE transactions SET recurring_plan_id=?,installment_plan_id=?,committed=?,counts_on=COALESCE(counts_on,?) WHERE id=? AND user_id=? AND ${guard}`).bind(recurringId,payment?.plan_id||null,o.committed,countsOn,txId,user,o.id,user,token));
  else {
- statements.push(env.DB.prepare(`INSERT INTO transactions(id,user_id,type,description,amount_cents,date,account_id,destination_account_id,category_id,tag_ids,committed,counts_monthly,recurring_plan_id,installment_plan_id) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`).bind(txId,user,o.type,o.title,amount,date,o.account_id,o.destination_account_id,o.category_id,tagJson(o.tag_ids),o.committed,o.counts_monthly??1,recurringId,payment?.plan_id||null,o.id,user,token));
+ statements.push(env.DB.prepare(`INSERT INTO transactions(id,user_id,type,description,amount_cents,date,counts_on,account_id,destination_account_id,category_id,tag_ids,committed,counts_monthly,recurring_plan_id,installment_plan_id) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ${guard}`).bind(txId,user,o.type,o.title,amount,date,countsOn,o.account_id,o.destination_account_id,o.category_id,tagJson(o.tag_ids),o.committed,o.counts_monthly??1,recurringId,payment?.plan_id||null,o.id,user,token));
  if(spare&&spareDestination&&spareSettings?.spare_source_id&&spareSettings.spare_destination_id)statements.push(...spareTransferStatements(sql=>env.DB.prepare(sql),{userId:user,purchaseId:txId,amount:spare,date,description:o.title,sourceId:spareSettings.spare_source_id,destinationId:spareSettings.spare_destination_id,destinationType:spareDestination.type}));
  statements.push(env.DB.prepare(`UPDATE accounts SET balance_cents=balance_cents+? WHERE id=? AND user_id=? AND ${guard}`).bind(o.type==='income'?amount:-amount,o.account_id,user,o.id,user,token));
  if(['saving','investment'].includes(o.type))statements.push(env.DB.prepare(`UPDATE accounts SET balance_cents=balance_cents+? WHERE id=? AND user_id=? AND ${guard}`).bind(amount,o.destination_account_id,user,o.id,user,token));
  }
  if(payment){if(status==='paid')statements.push(env.DB.prepare(`UPDATE installment_payments SET status='paid' WHERE id=? AND user_id=? AND ${guard}`).bind(o.source_id,user,o.id,user,token));statements.push(env.DB.prepare(`UPDATE installment_plans SET paid_cents=paid_cents+?,status=CASE WHEN paid_cents+?>=total_cents THEN 'complete' ELSE status END WHERE id=? AND user_id=? AND ${guard}`).bind(amount,amount,payment.plan_id,user,o.id,user,token));}
  statements.push(env.DB.prepare(`INSERT INTO v3_payment_links(transaction_id,user_id,occurrence_id) SELECT ?,?,? WHERE ${guard}`).bind(txId,user,o.id,o.id,user,token));
- statements.push(event(user,'payment',`${o.title}: ${amount/100} recorded on ${date}${matchId?' by matching existing activity':''}.`));
+ statements.push(event(user,'payment',`${o.title}: ${amount/100} recorded on ${paidOn}${matchId?' by matching existing activity':''}${countsOn?`, counting on its due date ${countsOn}`:''}.`));
  const results=await env.DB.batch(statements);if(!results[0].meta.changes)throw new Error('This payment changed. Refresh and try again.');
  if(status==='paid'&&o.source_kind==='recurring')await advancePlan(user,o.source_id);
 }
@@ -122,7 +130,7 @@ export async function v3Snapshot(user:string,today:string){
  const {period,config}=await currentPeriod(user,today);
  const [accountRows,transactionRows,trendRows,firstRecordedRows,bucketRows,occurrenceRows,assignmentRows,treeRows,eventRows]=await env.DB.batch([
   env.DB.prepare('SELECT * FROM accounts WHERE user_id=?').bind(user),
-  env.DB.prepare("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=? AND date<?").bind(user,period.start_date,period.end_date),
+  env.DB.prepare("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=date(?,'-366 days') AND COALESCE(counts_on,date)>=? AND COALESCE(counts_on,date)<?").bind(user,period.start_date,period.start_date,period.end_date),
   env.DB.prepare("SELECT * FROM transactions WHERE user_id=? AND status='posted' AND date>=? AND date<? ORDER BY date,id").bind(user,plusDays(today,-28),today),
   env.DB.prepare("SELECT date FROM transactions WHERE user_id=? AND status='posted' AND date<=? ORDER BY date LIMIT 1").bind(user,today),
   env.DB.prepare('SELECT bucket_id AS id,name,kind,category_ids,tag_ids,target_cents,priority,rollover,rollover_cap,destination_id,released FROM v3_bucket_periods WHERE user_id=? AND period_id=? ORDER BY priority,rowid').bind(user,period.id),

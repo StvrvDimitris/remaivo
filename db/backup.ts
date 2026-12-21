@@ -20,7 +20,8 @@ const DROPPED_IN_6 = { tables: ["tag_groups"], columns: { tags: ["group_id"] } a
 // still waiting in the file is not restored.
 const DROPPED_IN_7 = { tables: ["spare_events"], columns: { transactions: ["replaces_transaction_id", "spare_change_cents", "spare_excluded"], profiles: ["spare_auto_sweep_threshold_cents"] } as Record<string, string[]> };
 
-const BACKUP_VERSION = 7;
+// Version 8 adds transactions.counts_on; older files simply have none.
+const BACKUP_VERSION = 8;
 const OLDEST_VERSION = 3;
 const MAX_PROFILES = 5;
 const OWNER_SUB = "password:owner";

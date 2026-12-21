@@ -50,6 +50,18 @@ function calendarDate(value: unknown) {
   return Number.isNaN(parsed.valueOf()) || parsed.toISOString().slice(0, 10) !== date ? null : date;
 }
 
+// The optional day a transaction counts on in Insights and the plan, when it
+// belongs to another day than the one money moved. Blank, or the same day,
+// clears it. It stays within a year of the day money moved.
+function countsOnFor(value: unknown, date: string): { value: string | null } | { error: string } {
+  if (value === undefined || value === null || text(value) === "") return { value: null };
+  const day = calendarDate(value);
+  if (!day) return { error: "Choose a valid date for when it counts." };
+  const apart = Math.abs(Date.parse(`${day}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / 86_400_000;
+  if (apart > 366) return { error: "It can count on a day up to a year from when it happened." };
+  return { value: day === date ? null : day };
+}
+
 type GoalRow = {
   id: string;
   name: string;
@@ -319,9 +331,12 @@ async function statisticsResponse(user: FinanceUser, request: Request) {
     description: text(params.get("description")).slice(0, 120),
   };
 
+  // Insights follow the day each transaction counts on: January's salary paid
+  // in December is January income.
   const prepareRows = (rangeFrom: string, rangeTo: string) => {
-    const where = ["t.user_id = ?", "t.status = 'posted'", "t.date >= ?", "t.date <= ?"];
-    const bindings: unknown[] = [user.userId, rangeFrom, rangeTo];
+    // The day money moved is within a year of the day it counts on, which keeps the date index useful.
+    const where = ["t.user_id = ?", "t.status = 'posted'", "t.date >= date(?, '-366 days')", "COALESCE(t.counts_on, t.date) >= ?", "COALESCE(t.counts_on, t.date) <= ?"];
+    const bindings: unknown[] = [user.userId, rangeFrom, rangeFrom, rangeTo];
     if (filters.accountId) {
       where.push("(t.account_id = ? OR t.destination_account_id = ?)");
       bindings.push(filters.accountId, filters.accountId);
@@ -338,7 +353,7 @@ async function statisticsResponse(user: FinanceUser, request: Request) {
       where.push("instr(lower(t.description), ?) > 0");
       bindings.push(filters.description.toLowerCase());
     }
-    return env.DB.prepare(`SELECT t.*, c.name AS category_name, c.color AS category_color, p.id AS parent_id, p.name AS parent_name, p.color AS parent_color FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id LEFT JOIN categories p ON p.id = c.parent_id AND p.user_id = c.user_id WHERE ${where.join(" AND ")} ORDER BY t.date, t.created_at, t.id`).bind(...bindings);
+    return env.DB.prepare(`SELECT t.*, c.name AS category_name, c.color AS category_color, p.id AS parent_id, p.name AS parent_name, p.color AS parent_color FROM transactions t LEFT JOIN categories c ON c.id = t.category_id AND c.user_id = t.user_id LEFT JOIN categories p ON p.id = c.parent_id AND p.user_id = c.user_id WHERE ${where.join(" AND ")} ORDER BY COALESCE(t.counts_on, t.date), t.created_at, t.id`).bind(...bindings);
   };
 
   const [currentRows, comparisonRows, firstRows, tagRows] = await env.DB.batch([
@@ -350,9 +365,10 @@ async function statisticsResponse(user: FinanceUser, request: Request) {
   // A comparison period before tracking began has no records, so its changes would be meaningless.
   const trackingStart = (firstRows.results[0] as { date: string | null } | undefined)?.date ?? null;
   const comparisonCoverage = !comparisonDates ? null : !trackingStart || comparisonDates.to < trackingStart ? "none" : comparisonDates.from < trackingStart ? "partial" : "full";
+  const onCountedDay = (rows: unknown[]) => (rows as (StatisticsRow & { counts_on?: string | null })[]).map(row => row.counts_on ? { ...row, date: row.counts_on } : row);
   return { trackingStart, comparisonCoverage, ...buildStatistics({
-    rows: currentRows.results as StatisticsRow[],
-    comparisonRows: comparisonRows.results as StatisticsRow[],
+    rows: onCountedDay(currentRows.results),
+    comparisonRows: onCountedDay(comparisonRows.results),
     filters,
     currency: String(profile.currency || "EUR"),
     tags: tagRows.results as StatisticsTag[],
@@ -462,13 +478,15 @@ async function snapshot(user: FinanceUser) {
       JOIN goals g ON g.id = e.goal_id AND g.user_id = e.user_id AND g.archived = 0
       WHERE e.user_id = ? ORDER BY e.date DESC, e.created_at DESC, e.id DESC LIMIT 200`).bind(user.userId),
     env.DB.prepare("SELECT * FROM investment_valuation_snapshots WHERE user_id = ? ORDER BY snapshot_date DESC, created_at DESC").bind(user.userId),
+    // By the day each transaction counts on, like Insights.
     env.DB.prepare(`SELECT
-        COALESCE(SUM(CASE WHEN date >= ? AND type = 'income' THEN amount_cents END), 0) AS income,
-        COALESCE(SUM(CASE WHEN date >= ? AND type IN ('expense', 'installment_payment') THEN amount_cents END), 0) AS spending,
-        COALESCE(SUM(CASE WHEN date <= ? AND type = 'income' THEN amount_cents END), 0) AS previous_income,
-        COALESCE(SUM(CASE WHEN date <= ? AND type IN ('expense', 'installment_payment') THEN amount_cents END), 0) AS previous_spending
-      FROM transactions WHERE user_id = ? AND status = 'posted' AND date >= ? AND date <= ? AND (date >= ? OR date <= ?)`)
-      .bind(month.start, month.start, month.previousThrough, month.previousThrough, user.userId, month.previousStart, today, month.start, month.previousThrough),
+        COALESCE(SUM(CASE WHEN day >= ? AND type = 'income' THEN amount_cents END), 0) AS income,
+        COALESCE(SUM(CASE WHEN day >= ? AND type IN ('expense', 'installment_payment') THEN amount_cents END), 0) AS spending,
+        COALESCE(SUM(CASE WHEN day <= ? AND type = 'income' THEN amount_cents END), 0) AS previous_income,
+        COALESCE(SUM(CASE WHEN day <= ? AND type IN ('expense', 'installment_payment') THEN amount_cents END), 0) AS previous_spending
+      FROM (SELECT type, amount_cents, COALESCE(counts_on, date) AS day FROM transactions WHERE user_id = ? AND status = 'posted' AND date >= date(?, '-366 days'))
+      WHERE day >= ? AND day <= ? AND (day >= ? OR day <= ?)`)
+      .bind(month.start, month.start, month.previousThrough, month.previousThrough, user.userId, month.previousStart, month.previousStart, today, month.start, month.previousThrough),
   ]), v3Snapshot(user.userId, today)]);
   const [accounts, categories, tags, transactions, recurring, installmentPlans, installmentPayments, goals, goalEntries, investmentSnapshots, monthTotals] = mainRows;
   const totals = (monthTotals.results[0] ?? {}) as Record<string, number>;
@@ -666,9 +684,11 @@ export async function POST(request: Request) {
       const spareExcluded = type === "expense" && bool(payload.excludeFromSpare);
       const tagIds = await tagIdsFor(user.userId, payload.tagIds);
       if ("error" in tagIds) return Response.json({ error: tagIds.error }, { status: 400 });
+      const countsOn = countsOnFor(payload.countsOn, text(payload.date, actionToday));
+      if ("error" in countsOn) return Response.json({ error: countsOn.error }, { status: 400 });
       const profile = type === "expense" ? await env.DB.prepare("SELECT spare_enabled, spare_source_id, spare_multiplier, spare_destination_id FROM profiles WHERE user_id = ?").bind(user.userId).first<SpareSettings>() : null;
       const spare = type === "expense" ? spareRoundUpCents(amount, text(payload.accountId), spareExcluded, profile) : 0;
-      const statements = [env.DB.prepare("INSERT INTO transactions (id, user_id, account_id, destination_account_id, category_id, tag_ids, type, description, amount_cents, date, committed, counts_monthly) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, user.userId, payload.accountId || null, payload.destinationAccountId || null, payload.categoryId || null, tagIds.json, type, text(payload.description), amount, text(payload.date, actionToday), committed ? 1 : 0, countsBudget ? 1 : 0)];
+      const statements = [env.DB.prepare("INSERT INTO transactions (id, user_id, account_id, destination_account_id, category_id, tag_ids, type, description, amount_cents, date, counts_on, committed, counts_monthly) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(id, user.userId, payload.accountId || null, payload.destinationAccountId || null, payload.categoryId || null, tagIds.json, type, text(payload.description), amount, text(payload.date, actionToday), countsOn.value, committed ? 1 : 0, countsBudget ? 1 : 0)];
       if (type === "income") statements.push(env.DB.prepare("UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ? AND user_id = ?").bind(amount, payload.accountId, user.userId));
       else if (isMovement) {
         statements.push(env.DB.prepare("UPDATE accounts SET balance_cents = balance_cents - ? WHERE id = ? AND user_id = ?").bind(amount, payload.accountId, user.userId));
@@ -723,6 +743,9 @@ export async function POST(request: Request) {
         // Without a tag choice the transaction keeps its tags.
         const tagIds = Object.hasOwn(payload, "tagIds") ? await tagIdsFor(user.userId, payload.tagIds, original.tag_ids) : { json: String(original.tag_ids ?? "[]") };
         if ("error" in tagIds) return Response.json({ error: tagIds.error }, { status: 400 });
+        // Without a countsOn field the transaction keeps the day it counts on.
+        const countsOn = countsOnFor(Object.hasOwn(payload, "countsOn") ? payload.countsOn : original.counts_on, String(payload.date));
+        if ("error" in countsOn) return Response.json({ error: countsOn.error }, { status: 400 });
         const amount = cents(payload.amount);
         const accountId = text(payload.accountId);
         const destinationAccountId = text(payload.destinationAccountId);
@@ -740,8 +763,8 @@ export async function POST(request: Request) {
             ? env.DB.prepare(`DELETE FROM v3_assignments WHERE transaction_id = ? AND user_id = ? AND ${whileMarked}`).bind(original.id, user.userId, original.id, user.userId, marker)
             : env.DB.prepare(`UPDATE v3_assignments SET amount_cents = CAST(amount_cents * MIN(1.0, ? * 1.0 / ?) AS INTEGER) WHERE transaction_id = ? AND user_id = ? AND ${whileMarked}`).bind(amount, original.amount_cents, original.id, user.userId, original.id, user.userId, marker),
           env.DB.prepare(`UPDATE v3_occurrences SET paid_cents = paid_cents + ?, amount_cents = amount_cents + ? WHERE user_id = ? AND id IN (SELECT occurrence_id FROM v3_payment_links WHERE transaction_id = ? AND user_id = ?) AND ${whileMarked}`).bind(difference, difference, user.userId, original.id, user.userId, original.id, user.userId, marker),
-          env.DB.prepare("UPDATE transactions SET type = ?, account_id = ?, destination_account_id = ?, category_id = ?, tag_ids = ?, description = ?, amount_cents = ?, date = ?, committed = ?, counts_monthly = ?, status = 'posted' WHERE id = ? AND user_id = ? AND status = ?")
-            .bind(type, accountId, moving ? destinationAccountId : null, categoryId, tagIds.json, text(payload.description, String(original.description)), amount, String(payload.date), committed ? 1 : 0, countsBudget ? 1 : 0, original.id, user.userId, marker),
+          env.DB.prepare("UPDATE transactions SET type = ?, account_id = ?, destination_account_id = ?, category_id = ?, tag_ids = ?, description = ?, amount_cents = ?, date = ?, counts_on = ?, committed = ?, counts_monthly = ?, status = 'posted' WHERE id = ? AND user_id = ? AND status = ?")
+            .bind(type, accountId, moving ? destinationAccountId : null, categoryId, tagIds.json, text(payload.description, String(original.description)), amount, String(payload.date), countsOn.value, committed ? 1 : 0, countsBudget ? 1 : 0, original.id, user.userId, marker),
         );
       }
       const results = await env.DB.batch(statements);

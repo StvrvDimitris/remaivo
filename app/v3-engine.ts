@@ -1,7 +1,20 @@
 import { addCalendarInterval } from './finance-dates';
 
 export type MoneyAccount = { id: string; name: string; type: string; balance_cents: number; include_spendable: number; archived: number; currency: string };
-export type MoneyTransaction = { id: string; date: string; amount_cents: number; type: string; category_id: string | null; tag_ids?: unknown; account_id: string | null; destination_account_id: string | null; counts_monthly: number; committed: number; recurring_plan_id: string | null; installment_plan_id: string | null; description: string; status?: string };
+// `date` is when money actually moved; `counts_on`, when set, is the day it
+// belongs to for Insights and the plan, such as January's salary paid in December.
+export type MoneyTransaction = { id: string; date: string; counts_on?: string | null; amount_cents: number; type: string; category_id: string | null; tag_ids?: unknown; account_id: string | null; destination_account_id: string | null; counts_monthly: number; committed: number; recurring_plan_id: string | null; installment_plan_id: string | null; description: string; status?: string };
+export const countedOn = (tx: { date: string; counts_on?: string | null }) => tx.counts_on || tx.date;
+// A scheduled payment recorded before its due date, in an earlier calendar
+// month or plan period, still counts on its due date. Balances move on the day
+// it was paid. Paid early within the same month and period, or late, it counts
+// on the day it was paid as before. `periodEnd` is the end of the plan period
+// holding the paid date, when there is a plan. Like any counted day, it stays
+// within a year of the day it was paid.
+export function earlyCountsOn(paid: string, due: string, periodEnd?: string | null) {
+  if (paid >= due || daysApart(paid, due) > 366) return null;
+  return paid.slice(0, 7) < due.slice(0, 7) || (periodEnd != null && periodEnd <= due) ? due : null;
+}
 export type BudgetConfig = { name: string; target: number; period: 'monthly'|'weekly'|'fortnightly'|'payday'|'custom'; anchor: string; end: string; payday: number; allocation: 'even'|'adaptive'|'weighted'; carry: 'none'|'positive'|'signed'|'capped'; carryCap: number; weights: number[]; weekStart: number };
 export type Bucket = { id: string; name: string; kind: 'protected'|'goal'; category_ids: string[]; covers?: string[]; tag_ids?: string[]; target_cents: number; released: number; priority: number; rollover: string; rollover_cap: number; destination_id: string | null };
 export type Occurrence = { id: string; source_kind: 'recurring'|'installment'; source_id: string; scheduled_date: string; due_date: string; title: string; type: string; amount_cents: number; counts_monthly?: number; paid_cents: number; account_id: string | null; destination_account_id: string | null; category_id: string | null; tag_ids?: unknown; committed: number; auto_post: number; status: string; transaction_id: string | null };
@@ -168,7 +181,8 @@ export function carryAmount(amount:number,config:BudgetConfig){return config.car
 export type EngineInput = {today:string;start:string;end:string;config:BudgetConfig;funding:number;accounts:MoneyAccount[];transactions:MoneyTransaction[];buckets:Bucket[];occurrences:Occurrence[];assignments:Assignment[]};
 export function buildBudget(input:EngineInput) {
   const {today,start,end,config,funding}=input;
-  const counted=input.transactions.filter(t=>consumesBudget(t)&&t.date>=start&&t.date<end&&t.date<=today);
+  // A transaction counts in the period it belongs to, once it has happened.
+  const counted=input.transactions.filter(t=>consumesBudget(t)&&countedOn(t)>=start&&countedOn(t)<end&&t.date<=today);
   const active=input.occurrences.filter(o=>['upcoming','partial'].includes(o.status)&&o.due_date<end&&o.type!=='income'&&o.committed===1&&o.counts_monthly!==0);
   const transactionAmounts=new Map<string,number>(); const allocationByTx:Record<string,{bucket:string;amount:number}[]>={};
   const explicitByTx=new Map<string,Assignment[]>();for(const a of input.assignments)explicitByTx.set(a.transaction_id,[...(explicitByTx.get(a.transaction_id)||[]),a]);
@@ -196,7 +210,10 @@ export function buildBudget(input:EngineInput) {
   const available=everydayAllocation-everydaySpent;
   const actualRemaining=funding-totalSpent;
   const dates=Array.from({length:Math.max(0,Math.min(370,daysApart(start,end)))},(_,i)=>plusDays(start,i));
-  const flexibleFor=(a:string,b:string)=>counted.filter(t=>t.date>=a&&t.date<b).reduce((sum,t)=>sum+(allocationByTx[t.id]||[]).filter(x=>x.bucket==='everyday').reduce((s,x)=>s+x.amount,0),0);
+  // Daily and weekly guidance follow the day money left; money for this period
+  // that left before it began is treated as spent on its first day.
+  const spentOn=(t:MoneyTransaction)=>t.date<start?start:t.date;
+  const flexibleFor=(a:string,b:string)=>counted.filter(t=>spentOn(t)>=a&&spentOn(t)<b).reduce((sum,t)=>sum+(allocationByTx[t.id]||[]).filter(x=>x.bucket==='everyday').reduce((s,x)=>s+x.amount,0),0);
   const weights=dates.map(d=>config.allocation==='weighted'?config.weights[new Date(d+'T12:00:00Z').getUTCDay()]||1:1);
   const slices=splitWeighted(everydayAllocation,weights);
   const todayIndex=dates.indexOf(today);const weekStart=weekBeginning(today,config.weekStart);const ws=weekStart>start?weekStart:start;const we=plusDays(weekStart,7)<end?plusDays(weekStart,7):end;
