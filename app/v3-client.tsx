@@ -46,6 +46,49 @@ function ProfileCard({displayName,profilesHref,signOutHref}:{displayName:string;
  </section>;
 }
 
+// Claude has a link that fills in its connector form. ChatGPT and Gemini have
+// none, so their buttons copy the address and open the page where it is pasted.
+const assistantGuides={
+ ChatGPT:{open:'https://chatgpt.com/plugins',note:"Do this once in a browser, not in the ChatGPT phone app. Not every ChatGPT plan offers it.",steps:[
+  "Press the button below. It copies Remaivo's address and opens ChatGPT.",
+  "Press + and choose Add custom MCP server.",
+  "Type Remaivo as the name and paste the address as the Server URL.",
+  "Choose OAuth, accept the warning and create it. Then install it and sign in here.",
+  "In a chat, type @ and pick Remaivo.",
+ ]},
+ Gemini:{open:'https://gemini.google.com/devmode',note:"Do this once in a browser on a computer, not in the Gemini phone app. Not every Google account offers it yet.",steps:[
+  "Press the button below. It copies Remaivo's address and opens Gemini's Developer Mode.",
+  "Press + Create new, paste the address as the MCP Server URL and press Next.",
+  "Accept the security notice, press Connect and sign in here.",
+  "Type Remaivo as the name and press Connect.",
+  "In a chat, type @Remaivo and ask.",
+ ]},
+};
+
+function AssistantsCard({currency}:{currency:string}){
+ const { t: tr } = useTranslation();
+ const [guide,setGuide]=useState<keyof typeof assistantGuides|null>(null);
+ const [copied,setCopied]=useState(false);
+ // Settings only ever renders in the browser.
+ const origin=typeof window==='undefined'?'':window.location.origin;
+ const address=`${origin}/mcp`;
+ const claude=`https://claude.ai/customize/connectors?${new URLSearchParams({modal:'add-custom-connector',connectorName:'Remaivo',connectorUrl:address})}`;
+ const copy=()=>void navigator.clipboard?.writeText(address).then(()=>setCopied(true),()=>setCopied(false));
+ const open=(name:keyof typeof assistantGuides)=>{setCopied(false);setGuide(name);};
+ const shown=guide&&assistantGuides[guide];
+ return <section className="v3-card v3-assistants"><div className="v3-section-head"><div><span className="v3-eyebrow">{tr("AI ASSISTANTS")}</span><h2>{tr("Use Remaivo from an AI chat")}</h2></div></div>
+  <p>{tr("Connect Claude, ChatGPT, Gemini or another assistant to check and record your money by talking.")}</p>
+  {origin.startsWith('http:')&&<p>{tr("AI chats can only reach Remaivo at a public https address, so connecting won't work from this one.")}</p>}
+  <div className="v3-assistant-buttons"><a className="v3-primary" href={claude} target="_blank" rel="noreferrer">{tr("Connect Claude")}</a><button type="button" className="v3-primary" onClick={()=>open('ChatGPT')}>{tr("Connect ChatGPT")}</button><button type="button" className="v3-primary" onClick={()=>open('Gemini')}>{tr("Connect Gemini")}</button></div>
+  <p>{tr("Claude opens with everything filled in: press Add, then Connect, and sign in here.")} <a href="/auth/connections">{tr("See connected apps")}</a></p>
+  {guide&&shown&&<Dialog currency={currency} title={tr(`Connect ${guide}`)} subtitle={tr(shown.note)} close={()=>setGuide(null)}>
+   <ol className="v3-assistant-steps">{shown.steps.map(step=><li key={step}>{tr(step)}</li>)}</ol>
+   <code className="v3-assistant-address">{address}</code>
+   <div className="v3-assistant-copy">{copied&&<span role="status">{tr("Address copied")}</span>}<button type="button" className="v3-secondary" onClick={copy}>{tr("Copy address")}</button><a className="v3-primary" href={shown.open} target="_blank" rel="noreferrer" onClick={copy}>{tr(`Copy and open ${guide}`)}</a></div>
+  </Dialog>}
+ </section>;
+}
+
 type RestoreCount={now:number;backup:number};
 type RestorePreview={exportedAt:string;profiles:{name:string;isNew:boolean;transactions:RestoreCount;accounts:RestoreCount}[];kept:string[]};
 
@@ -250,7 +293,7 @@ function RemaivoWorkspace(props:{displayName:string;email:string;signOutHref:str
  {page==='accounts'&&accountsView==='report'&&<AccountsReportPage currency={context.currency} revision={revision}/>}
  {page==='accounts'&&accountsView==='balances'&&<AccountsPage context={context} busy={busy} onDefaultExpense={account=>void save("updateDefaultExpenseAccount",{accountId:account.id})} onAdd={()=>setModal('account')} onEdit={record=>setEdit({kind:'account',record})} onSnapshot={setValuation}/>}
  {page==='statistics'&&<><div className="v3-page-actions"><p>{tr("Explore historical activity and spending trends.")}</p></div><StatisticsPage context={context} revision={revision}/></>}
- {page==='settings'&&<><PlanningSettings planning={planning} busy={busy} onEnable={()=>void enablePlanning()} onDisable={()=>void save('updatePlanning',{enabled:false})}/><section className="v3-card"><h2>{tr("Language")}</h2><p>{tr("Choose the language used throughout Remaivo. Your preference follows you across devices.")}</p><LanguageSelect busy={busy} onChange={language=>void save('updateLanguage',{language})}/></section><AppearanceSettings theme={theme} busy={busy} onChange={next=>void save('updateTheme',{theme:next})}/><ProfileCard displayName={props.displayName} profilesHref={props.profilesHref} signOutHref={props.signOutHref}/><BackupCard currency={context.currency}/><SettingsPage context={context} onCategory={preset=>{setCategoryPreset(preset);setModal('category');}} onGoals={()=>navigate('goals')} onWeek={()=>setModal('week')} onTimezone={()=>setModal('timezone')} onArchive={()=>{setError('');setArchiveOpen(true);}} onEditCategory={record=>setEdit({kind:'category',record})} onTag={()=>setModal('tag')} onEditTag={record=>setEdit({kind:'tag',record})}/></>}
+ {page==='settings'&&<><PlanningSettings planning={planning} busy={busy} onEnable={()=>void enablePlanning()} onDisable={()=>void save('updatePlanning',{enabled:false})}/><section className="v3-card"><h2>{tr("Language")}</h2><p>{tr("Choose the language used throughout Remaivo. Your preference follows you across devices.")}</p><LanguageSelect busy={busy} onChange={language=>void save('updateLanguage',{language})}/></section><AppearanceSettings theme={theme} busy={busy} onChange={next=>void save('updateTheme',{theme:next})}/><ProfileCard displayName={props.displayName} profilesHref={props.profilesHref} signOutHref={props.signOutHref}/><AssistantsCard currency={context.currency}/><BackupCard currency={context.currency}/><SettingsPage context={context} onCategory={preset=>{setCategoryPreset(preset);setModal('category');}} onGoals={()=>navigate('goals')} onWeek={()=>setModal('week')} onTimezone={()=>setModal('timezone')} onArchive={()=>{setError('');setArchiveOpen(true);}} onEditCategory={record=>setEdit({kind:'category',record})} onTag={()=>setModal('tag')} onEditTag={record=>setEdit({kind:'tag',record})}/></>}
  {page==='goals'&&<><div className="v3-page-actions"><p>{tr("Create a goal bucket in Plan to protect money. These accounts and milestones track your progress.")}</p><button className="v3-secondary" onClick={()=>setPanel({kind:'bucket'})}>{tr("New goal allocation")}</button></div><GoalsPage context={context} onGoal={()=>setModal('goal')} onSpare={()=>setModal('spare')} onEdit={record=>setEdit({kind:'goal',record})} onRecord={setGoalEntry}/></>}
  <footer className="v3-footer"><span>{tr("Remaivo")}</span><span>{data.profile.timezone.replaceAll('_',' ')}  {tr("· Updated through")} {dateLabel(data.today, locale)}</span></footer></div></div>
  {modal&&<FinanceModal name={modal} context={context} busy={busy} error={error} close={()=>{setModal(null);setError('');setCategoryPreset(undefined);}} save={saveModal} categoryPreset={categoryPreset}/>}{edit&&<EditModal target={edit} context={context} busy={busy} error={error} close={()=>{setEdit(null);setError('');}} save={saveModal}/>}{goalEntry&&<GoalEntryModal goal={goalEntry} context={context} busy={busy} error={error} close={()=>{setGoalEntry(null);setError('');}} save={save}/>}{valuation&&<ValuationModal account={valuation} snapshots={data.investmentSnapshots||[]} currency={currency} today={data.today} busy={busy} close={()=>setValuation(null)} save={save}/>}
