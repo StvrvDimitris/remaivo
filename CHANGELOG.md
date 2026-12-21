@@ -9,6 +9,7 @@
 **Spare change**
 - Each purchase on your spending account now moves its round-up to savings straight away, as its own "Spare change" transfer. There is no waiting pot, sweep or sweep threshold any more; anything still waiting is moved to savings when you update.
 - A round-up is a normal transaction: editing or deleting the purchase leaves it alone, so change it yourself if needed.
+- In Greek, the spare-change summary and settings, and the note shown when you change a transaction's type, read properly again instead of showing question marks.
 
 **Subcategories**
 - A category can hold subcategories, one level deep: Food › Groceries, Food › Delivery. Set it with **Inside** when you add or edit a category.
